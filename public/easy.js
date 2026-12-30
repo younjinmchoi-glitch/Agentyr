@@ -1,6 +1,6 @@
-// Easy mode: a two-tab, chat-style screen for the admin ("Chats" and
-// "Needs my answer"). It only re-presents existing threads through the same
-// API; every full screen stays available behind "All menus".
+// Easy mode: a chat-style screen for the admin ("Chats", "Meetings" and
+// "Needs my answer"). It only re-presents existing threads and meetings
+// through the same API; every full screen stays available behind "All menus".
 // Loaded before app.js, whose render() hands over when Easy.wants() is true.
 (() => {
   const KO = {
@@ -15,7 +15,12 @@
     readMore: '이어서 보기', readLess: '접기', details: '자세히', decided: '내 결정', edited: '수정됨',
     who: '누구와 이야기할까요?', title: '대화 이름', titlePh: '예: 논문 주제 다듬기', first: '첫 메시지', project: '프로젝트',
     needTitle: '대화 이름을 써주세요', needWho: '에이전트를 한 명 이상 골라주세요', needFirst: '첫 메시지를 써주세요', start: '시작하기', noProject: '먼저 전체 메뉴에서 프로젝트를 만들어 주세요.',
-    gone: '삭제되었거나 없는 대화예요.', today: '오늘', yesterday: '어제', fresh: '새 메시지 보기',
+    gone: '삭제되었거나 없는 대화예요.',
+    meets: '회의', newMeet: '+ 새 회의', noMeets: '아직 회의가 없어요. 위의 "새 회의"를 눌러 시작하세요.', endedMeets: '끝난 회의',
+    live: '진행 중', scheduled: '예정', ended: '끝남', online: '접속 중', nobodyOn: '지금 접속한 에이전트가 없어요', topic: '회의 주제',
+    comeIn: '각 에이전트 앱에서 "Agentyr 회의실에 들어와"라고 말하면 빨리 와요.', noTalk: '아직 나눈 이야기가 없어요. 첫마디를 써보세요.', over: '끝난 회의예요. 대화는 회의록으로 남아 있어요.',
+    peopleOf: '참석자 보기', here: '접속 중', away: '나감', notYet: '아직 안 들어옴', decisionsOf: '결정 모아보기', noDecided: '아직 정한 것이 없어요.', write: '결정 적기', what: '무엇을 정했나요?', why: '설명 (안 써도 돼요)', linkTo: '관련된 대화 (안 골라도 돼요)', none: '없음', save: '저장',
+    minutes: '회의록 보기', endMeet: '회의 끝내기', oldRoom: '예전 회의실 화면', meetTitle: '회의 이름', meetTitlePh: '예: 워크숍 대상 정하기', meetTopic: '무엇을 정하고 싶나요?', meetTopicPh: '예: 세 가지 중 하나를 고르고, 이유와 반대 의견을 말해줘.', whoMeet: '누가 참석하나요?', timeOf: '시간 정하기 (안 정하면 지금 시작)', needMeetTitle: '회의 이름을 써주세요', needTopic: '무엇을 정할지 써주세요', needWhat: '정한 내용을 써주세요', today: '오늘', yesterday: '어제', fresh: '새 메시지 보기',
   };
   const EN = {
     chats: 'Chats', decisions: 'Needs my answer', all: 'All menus', easy: 'Easy view',
@@ -29,7 +34,12 @@
     readMore: 'Read more', readLess: 'Show less', details: 'Details', decided: 'My decision', edited: 'edited',
     who: 'Who do you want to talk to?', title: 'Chat name', titlePh: 'e.g. Refine the thesis topic', first: 'First message', project: 'Project',
     needTitle: 'Please name the chat', needWho: 'Pick at least one agent', needFirst: 'Please write a first message', start: 'Start', noProject: 'Create a project under All menus first.',
-    gone: 'This chat was deleted or does not exist.', today: 'Today', yesterday: 'Yesterday', fresh: 'New messages',
+    gone: 'This chat was deleted or does not exist.',
+    meets: 'Meetings', newMeet: '+ New meeting', noMeets: 'No meetings yet. Press "New meeting" above to start.', endedMeets: 'Finished meetings',
+    live: 'Live', scheduled: 'Scheduled', ended: 'Ended', online: 'Online', nobodyOn: 'No agents are connected right now', topic: 'Topic',
+    comeIn: 'Tell each agent in its own app to join the Agentyr meeting room.', noTalk: 'Nothing said yet. Write the first message.', over: 'This meeting has ended. The chat is kept as the minutes.',
+    peopleOf: 'People', here: 'Online', away: 'Left', notYet: 'Not joined yet', decisionsOf: 'All decisions', noDecided: 'Nothing decided yet.', write: 'Record a decision', what: 'What was decided?', why: 'Details (optional)', linkTo: 'Related chat (optional)', none: 'None', save: 'Save',
+    minutes: 'View minutes', endMeet: 'End meeting', oldRoom: 'Previous meeting screen', meetTitle: 'Meeting name', meetTitlePh: 'e.g. Pick the workshop audience', meetTopic: 'What do you want to settle?', meetTopicPh: 'e.g. Pick one of three, with reasons and objections.', whoMeet: 'Who takes part?', timeOf: 'Set a time (starts now if unset)', needMeetTitle: 'Please name the meeting', needTopic: 'Please write what to settle', needWhat: 'Please write what was decided', today: 'Today', yesterday: 'Yesterday', fresh: 'New messages',
   };
   const w = (k) => (lang === 'ko' ? KO : EN)[k];
   const store = {
@@ -37,11 +47,15 @@
     set(s, k, v) { try { v ? s.setItem(k, v) : s.removeItem(k); } catch {} },
   };
   const draftKey = (id) => 'agentyr-easy-draft-' + id;
-  let tab = 'chats', pollTimer = null, seq = 0, chatId = null, chatSig = '', listSig = '', sending = false;
+  let tab = 'chats', pollTimer = null, stream = null, seq = 0, chatId = null, room = null, chatSig = '', listSig = '', sending = false;
 
   const isOn = () => store.get(localStorage, 'agentyr-easy') !== '0';
-  const wants = () => isOn() && isAdmin() && !me.onboarding?.needed && ['dashboard', 'threads', 'thread'].includes(view);
-  const stop = () => { clearInterval(pollTimer); pollTimer = null; seq++; };
+  // Meetings open as a chat even when the rest runs on the full screens;
+  // "Previous meeting screen" is the way back.
+  const meetOn = () => store.get(localStorage, 'agentyr-easy-meet') !== '0';
+  const wants = () => isAdmin() && !me.onboarding?.needed
+    && (['meetings', 'meeting'].includes(view) ? meetOn() : isOn() && ['dashboard', 'threads', 'thread'].includes(view));
+  const stop = () => { clearInterval(pollTimer); pollTimer = null; stream?.close(); stream = null; seq++; };
   const poll = (fn, ms) => { clearInterval(pollTimer);
     pollTimer = setInterval(() => { if (!document.hidden && !$('#modal-root').innerHTML) fn(); }, ms); };
 
@@ -84,13 +98,28 @@
         <button class="btn light" onclick="Easy.decide(${x.id},'reject')">${w('no')}</button>
         <button class="btn light" onclick="decisionCommentModal(${x.id})">${w('own')}</button></div></section>`;
   }
-  function listHtml(threads) {
+  const byTime = (m) => m.lastMessage?.createdAt || m.meeting_at;
+  function meetRowHtml(m) {
+    const group = m.attendees.slice(0, 4), last = m.lastMessage;
+    return `<button class="ez-row" onclick="go('meeting',${m.id})">
+      <span class="ez-faces n${group.length || 1}">${(group.length ? group : [null]).map(face).join('')}</span>
+      <span class="ez-row-main"><b>${esc(m.title)}</b>
+        <span class="ez-last">${last ? `${esc(last.author)}: ${esc(plainLine(last.summary || last.body))}` : esc(plainLine(m.topic || ''))}</span></span>
+      <span class="ez-row-side"><time>${when(byTime(m))}</time>${m.state === 'ended' ? '' : `<i class="ez-state ${m.state}">${w(m.state)}</i>`}</span></button>`;
+  }
+  function meetListHtml(meetings) {
+    const open = meetings.filter(m => m.state !== 'ended'), ended = meetings.filter(m => m.state === 'ended');
+    return `<button class="btn ez-new" onclick="Easy.newMeet()">${w('newMeet')}</button>
+      ${open.map(meetRowHtml).join('') || `<p class="ez-empty">${w('noMeets')}</p>`}
+      ${ended.length ? `<details class="ez-done" ${open.length ? '' : 'open'}><summary>${w('endedMeets')} ${ended.length}</summary>${ended.map(meetRowHtml).join('')}</details>` : ''}`;
+  }
+  function listHtml(threads, meetings) {
     const live = threads.filter(x => x.status !== 'archived');
     const asks = decisionQueueOrder(live.filter(x => x.decision_pending));
     const open = live.filter(x => x.status === 'active'), done = live.filter(x => x.status === 'done');
     const tabBtn = (k, label, n) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" onclick="Easy.tab('${k}')">${label}${n ? `<i>${n}</i>` : ''}</button>`;
-    return `<div class="ez-tabs" role="tablist">${tabBtn('chats', w('chats'), 0)}${tabBtn('decisions', w('decisions'), asks.length)}</div>
-      ${tab === 'decisions'
+    return `<div class="ez-tabs" role="tablist">${tabBtn('chats', w('chats'), 0)}${tabBtn('meets', w('meets'), 0)}${tabBtn('decisions', w('decisions'), asks.length)}</div>
+      ${tab === 'meets' ? meetListHtml(meetings) : tab === 'decisions'
         ? asks.map(x => `<article class="ez-ask-card"><button class="ez-ask-title" onclick="go('thread',${x.id})">${esc(x.title)} ›</button>${askHtml(x)}</article>`).join('')
           || `<p class="ez-empty">${w('noDecisions')}</p>`
         : `<button class="btn ez-new" onclick="Easy.newChat()">${w('newChat')}</button>
@@ -99,18 +128,19 @@
   }
   async function refreshList(force) {
     const mine = seq;
-    const { threads } = await api('/api/threads');
+    const [{ threads }, { meetings }] = await Promise.all([api('/api/threads'), tab === 'meets' ? api('/api/meetings') : { meetings: [] }]);
     const el = $('#ez-list');
     if (mine !== seq || !el) return;
-    const sig = JSON.stringify([tab, new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held])]);
+    const sig = JSON.stringify([tab, new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
+      meetings.map(m => [m.id, m.title, m.state, m.messageCount, m.attendees.length])]);
     if (!force && sig === listSig) return;
     listSig = sig;
     const wasOpen = el.querySelector('.ez-done')?.open;
-    el.innerHTML = listHtml(threads);
-    if (wasOpen && el.querySelector('.ez-done')) el.querySelector('.ez-done').open = true;
+    el.innerHTML = listHtml(threads, meetings);
+    if (wasOpen !== undefined && !force && el.querySelector('.ez-done')) el.querySelector('.ez-done').open = wasOpen;
   }
   async function showList() {
-    chatId = null;
+    chatId = null; room = null;
     $('#app').innerHTML = `<div class="ez"><header class="ez-top">
         <button class="ez-brand" onclick="go('dashboard')">${avatarSvg('mascot')}<b>Agentyr</b></button>
         <button class="ez-link" onclick="Easy.off()">${w('all')}</button></header>
@@ -136,7 +166,7 @@
       <div class="ez-msg ${own ? 'own' : ''} ${run ? 'run' : ''}" data-entry-id="${e.id}">
         ${own ? '' : `<span class="ez-msg-face">${run ? '' : face(agent)}</span>`}
         <div class="ez-msg-main">${own || run ? '' : `<b class="ez-name">${esc(agent.name)}</b>`}
-          <div class="ez-line"><div class="ez-bubble">
+          <div class="ez-line"><div class="ez-bubble ${own ? '' : tint(agent.id)}">
             ${decision ? `<small class="ez-tag">${w('decided')}</small>` : ''}
             ${e.reply_to_summary ? `<div class="ez-quote">${esc(e.reply_to_author || '')}: ${esc(plainLine(e.reply_to_summary))}</div>` : ''}
             ${lead ? `<div class="ez-lead">${richText(summary)}</div>` : ''}
@@ -147,11 +177,11 @@
           </div><time>${clock(e.created_at)}${e.edited_at ? ' · ' + w('edited') : ''}</time></div></div></div>`;
   }
   // Who has replied since my latest message, and who has not yet.
-  function progressHtml(x, entries) {
+  function progressHtml(list, entries) {
     const last = entries.map(e => !e.author_agent_id && e.kind !== 'decision').lastIndexOf(true);
-    if (last < 0 || x.status !== 'active' || !people(x).length) return '';
+    if (last < 0 || !list.length) return '';
     const seen = new Set(entries.slice(last + 1).map(e => e.author_agent_id));
-    const yes = people(x).filter(a => seen.has(a.id)), no = people(x).filter(a => !seen.has(a.id));
+    const yes = list.filter(a => seen.has(a.id)), no = list.filter(a => !seen.has(a.id));
     if (!no.length) return '';
     const part = (label, list) => list.length ? `<span><b>${label}</b> ${list.map(a => esc(a.name)).join(', ')}</span>` : '';
     return `<div class="ez-wait"><p>${part(w('answered'), yes)}${part(w('waiting'), no)}</p>${yes.length ? '' : `<p>${w('slow')}</p>`}</div>`;
@@ -171,18 +201,18 @@
     $('#ez-title').textContent = x.title;
     $('#ez-people').innerHTML = names(x);
     box.innerHTML = entries.map((e, i) => messageHtml(e, x, entries[i - 1])).join('')
-      + progressHtml(x, entries);
+      + (x.status === 'active' ? progressHtml(people(x), entries) : '');
     opened.forEach(eid => { const b = box.querySelector(`[data-entry-id="${eid}"] .ez-more-btn`); if (b) unfold(b); });
     $('#ez-askbox').innerHTML = x.decision_pending ? askHtml(x, entries) : '';
     if (stick) toEnd(); else if (entries.length > before) $('#ez-fresh').removeAttribute('hidden');
   }
-  async function showChat() {
-    const [idPart, entryPart] = String(viewArg ?? '').split('/');
-    const id = Number(idPart); chatId = id; chatSig = '';
+  function openRoom(kind, id, back, more) {
+    room = { kind, id }; chatId = kind === 'thread' ? id : 'm' + id; chatSig = '';
     $('#app').innerHTML = `<div class="ez"><header class="ez-top">
-        <button class="ez-icon" aria-label="${w('back')}" onclick="go('dashboard')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button class="ez-icon" aria-label="${w('back')}" onclick="${back}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
         <div class="ez-head"><b id="ez-title"></b><small id="ez-people"></small></div>
-        <button class="ez-icon" aria-label="${w('more')}" onclick="Easy.menu()">${iconSvg('more')}</button></header>
+        <button class="ez-icon" aria-label="${w('more')}" onclick="${more}">${iconSvg('more')}</button></header>
+      <div id="ez-topic"></div>
       <main class="ez-scroll" id="main"><div class="ez-col ez-chat" id="ez-msgs"><p class="ez-empty">${t('loading')}</p></div></main>
       <footer class="ez-foot"><button id="ez-fresh" class="btn small" hidden onclick="Easy.end()">${w('fresh')} ↓</button>
         <div class="ez-col"><div id="ez-askbox"></div>
@@ -190,7 +220,12 @@
           <textarea id="ez-input" rows="1" aria-label="${w('ph')}" placeholder="${w('ph')}" oninput="Easy.typing(this)" onkeydown="Easy.key(event)"></textarea>
           <button class="btn" id="ez-send">${w('send')}</button></form></div></footer></div>`;
     const input = $('#ez-input');
-    input.value = store.get(sessionStorage, draftKey(id)) || ''; typing(input);
+    input.value = store.get(sessionStorage, draftKey(chatId)) || ''; typing(input);
+  }
+  async function showChat() {
+    const [idPart, entryPart] = String(viewArg ?? '').split('/');
+    const id = Number(idPart);
+    openRoom('thread', id, "go('dashboard')", 'Easy.menu()');
     try { await refreshChat(id, { force: true, end: true }); }
     catch (e) {
       if (e.status !== 404) throw e;
@@ -213,15 +248,17 @@
     ev.preventDefault(); send();
   }
   async function send() {
-    const input = $('#ez-input'), text = input.value.trim(), id = chatId;
+    const input = $('#ez-input'), text = input.value.trim(), id = chatId, to = room;
     if (!text || sending) return;
     sending = true; $('#ez-send').disabled = true;
     try {
-      await api(`/api/threads/${id}/entries`, { method: 'POST', body: { kind: 'instruction', body: text } });
+      if (to.kind === 'meeting') await api(`/api/meetings/${to.id}/messages`, { method: 'POST', body: { body: text,
+        clientMsgId: Date.now() + '-' + Math.random().toString(36).slice(2) } });
+      else await api(`/api/threads/${id}/entries`, { method: 'POST', body: { kind: 'instruction', body: text } });
       store.set(sessionStorage, draftKey(id), '');
       if (chatId === id && $('#ez-input')) {
         if ($('#ez-input').value.trim() === text) $('#ez-input').value = '';
-        await refreshChat(id, { force: true, end: true }).catch(() => {});
+        await (to.kind === 'meeting' ? refreshMeet : refreshChat)(to.id, { force: true, end: true }).catch(() => {});
       }
     } catch (e) { toast(errText(e)); }
     finally { sending = false; if ($('#ez-input')) { typing($('#ez-input')); $('#ez-input').focus(); } }
@@ -249,6 +286,110 @@
     if (action === 'hold') return decideThread(id, action);
     confirmModal(w(action === 'approve' ? 'yesQ' : 'noQ'), w(action === 'approve' ? 'yes' : 'no'),
       async () => { closeModal(); await decideThread(id, action); });
+  }
+
+  // ---------- meeting room ----------
+  let meet = null;
+  const asEntry = (x) => ({ id: x.id, author_agent_id: x.authorAgentId, author: x.author, kind: x.kind,
+    summary: x.summary, body: x.body, created_at: x.createdAt });
+  const presence = (p) => w(p === 'online' ? 'here' : p === 'left' ? 'away' : 'notYet');
+  async function refreshMeet(id, { force = false, end = false } = {}) {
+    const mine = seq, detail = await api('/api/meetings/' + id);
+    const box = $('#ez-msgs'), scroller = $('#main');
+    if (mine !== seq || !box) return;
+    const m = detail.meeting, live = m.state !== 'ended';
+    const entries = [...new Map(detail.messages.map(x => [x.id, x])).values()].map(asEntry);
+    const on = m.attendees.filter(a => a.presence === 'online');
+    meet = detail;
+    const sig = JSON.stringify([m.title, m.topic, m.state, on.map(a => a.id), entries.map(e => e.id)]);
+    if (!force && sig === chatSig) return;
+    const first = !chatSig, stick = end || nearEnd(scroller), before = box.querySelectorAll('.ez-msg').length;
+    const opened = new Set([...box.querySelectorAll('.ez-body.open')].map(b => b.closest('.ez-msg').dataset.entryId));
+    chatSig = sig;
+    $('#ez-title').textContent = m.title;
+    $('#ez-people').innerHTML = `<i class="ez-state ${m.state}">${w(m.state)}</i> ${!live ? m.attendees.map(a => esc(a.name)).join(', ')
+      : on.length ? `${w('online')} ${on.map(a => esc(a.name)).join(', ')}` : w('nobodyOn')}`;
+    if (first && m.topic) $('#ez-topic').innerHTML = `<details class="ez-topic" ${entries.length ? '' : 'open'}><summary><b>${w('topic')}</b> <span>${esc(plainLine(m.topic))}</span></summary><div class="ez-topic-body">${mdHtml(m.topic)}</div></details>`;
+    box.innerHTML = (entries.map((e, i) => messageHtml(e, { title: '' }, entries[i - 1])).join('') || `<p class="ez-empty">${w('noTalk')}</p>`)
+      + (!live ? `<p class="ez-wait">${w('over')}</p>` : progressHtml(m.attendees, entries)
+        + (on.length || !m.attendees.length ? '' : `<div class="ez-wait"><p>${w('comeIn')}</p></div>`));
+    opened.forEach(eid => { const b = box.querySelector(`[data-entry-id="${eid}"] .ez-more-btn`); if (b) unfold(b); });
+    $('.ez-foot').hidden = !detail.canChat;
+    if (stick) toEnd(); else if (entries.length > before) $('#ez-fresh').removeAttribute('hidden');
+  }
+  async function showMeet() {
+    const id = Number(String(viewArg ?? '').split('/')[0]), mine = seq;
+    meet = null;
+    openRoom('meeting', id, "go('meetings')", 'Easy.meetMenu()');
+    try { await refreshMeet(id, { force: true, end: true }); }
+    catch (e) {
+      if (e.status !== 404) throw e;
+      $('#ez-msgs').innerHTML = `<p class="ez-empty">${w('gone')}</p>`; $('.ez-foot').remove(); $('.ez-top .ez-icon:last-child').remove();
+      return;
+    }
+    if (mine !== seq || meet?.meeting.state === 'ended') return;
+    // The stream brings messages at once and keeps "connected" alive; the
+    // poll covers a dropped stream and refreshes who is online.
+    pollTimer = setInterval(() => refreshMeet(id).catch(() => {}), 10000);
+    stream = new EventSource(`/api/meetings/${id}/stream?mode=${viewMode}`);
+    ['message', 'ended'].forEach(k => stream.addEventListener(k, () => refreshMeet(id).catch(() => {})));
+  }
+  const closeBtn = () => `<button class="btn light" style="margin-top:12px" onclick="closeModal()">${t('close')}</button>`;
+  function meetMenu() {
+    const m = meet?.meeting; if (!m || room?.kind !== 'meeting' || m.id !== room.id) return;
+    const item = (label, js, cls = '') => `<button class="ez-item ${cls}" onclick="closeModal();${js}">${label}</button>`;
+    modal(`${item(w('peopleOf'), 'Easy.meetPeople()')}
+      ${item(w('decisionsOf'), 'Easy.meetDecisions()')}
+      ${m.state === 'ended' ? '' : item(w('write'), 'Easy.meetWrite()')}
+      ${m.minutes ? item(w('minutes'), 'Easy.meetMinutes()') : ''}
+      ${item(w('oldRoom'), 'Easy.oldRoom()')}
+      ${m.state === 'ended' ? '' : item(w('endMeet'), `endMeeting(${m.id})`, 'btn-danger')}${closeBtn()}`);
+  }
+  const meetPeople = () => modal(`<h2>${w('peopleOf').replace(/ 보기$/, '')}</h2>${meet.meeting.attendees.map(a =>
+    `<div class="ez-person">${face(a)}<b>${esc(a.name)}</b><span class="${a.presence}">${presence(a.presence)}</span></div>`).join('') || `<p>${w('nobody')}</p>`}${closeBtn()}`);
+  const meetDecisions = () => modal(`<h2>${w('decisionsOf')}</h2>${meet.decisions.map(x =>
+    `<article class="ez-decided"><b>${richText(x.summary || plainLine(x.body))}</b>${x.body && x.body !== x.summary ? mdHtml(x.body) : ''}<small>${dayLabel(x.createdAt)} ${clock(x.createdAt)}</small></article>`).join('')
+    || `<p>${w('noDecided')}</p>`}${closeBtn()}`);
+  const meetMinutes = () => modal(`<h2>${w('minutes')}</h2><div class="ez-minutes">${mdHtml(meet.meeting.minutes)}</div>${closeBtn()}`);
+  const meetWrite = () => modal(`<h2>${w('write')}</h2>
+    <label for="ez-dec">${w('what')}</label><input id="ez-dec">
+    <label for="ez-dec-body">${w('why')}</label><textarea id="ez-dec-body"></textarea>
+    ${meet.decisionPendingThreads?.length ? `<label for="ez-dec-thread">${w('linkTo')}</label><select id="ez-dec-thread"><option value="">${w('none')}</option>${
+      meet.decisionPendingThreads.map(x => `<option value="${x.id}">${esc(x.title)}</option>`).join('')}</select>` : ''}
+    <div class="row" style="margin-top:14px"><button class="btn" id="ez-dec-save" onclick="Easy.meetSave()">${w('save')}</button>
+    <button class="btn light" onclick="closeModal()">${t('close')}</button></div>`);
+  async function meetSave() {
+    const summary = $('#ez-dec').value.trim(), id = room.id;
+    if (!summary) { $('#ez-dec').focus(); return toast(w('needWhat')); }
+    $('#ez-dec-save').disabled = true;
+    try {
+      await api(`/api/meetings/${id}/decisions`, { method: 'POST', body: { summary, body: $('#ez-dec-body').value.trim(),
+        threadId: Number($('#ez-dec-thread')?.value) || null } });
+      closeModal(); await refreshMeet(id, { force: true, end: true });
+    } catch (e) { toast(errText(e)); if ($('#ez-dec-save')) $('#ez-dec-save').disabled = false; }
+  }
+  function newMeet() {
+    modal(`<h2>${w('newMeet').replace('+ ', '')}</h2>
+      <label>${w('whoMeet')}</label>${assigneeChecks('ez-who')}
+      <label for="ez-new-title">${w('meetTitle')}</label><input id="ez-new-title" placeholder="${w('meetTitlePh')}">
+      <label for="ez-new-body">${w('meetTopic')}</label><textarea id="ez-new-body" placeholder="${w('meetTopicPh')}"></textarea>
+      <details class="ez-when"><summary>${w('timeOf')}</summary><input id="ez-new-at" type="datetime-local" aria-label="${w('timeOf')}"></details>
+      <div class="row" style="margin-top:14px"><button class="btn" id="ez-start" onclick="Easy.createMeet()">${w('start')}</button>
+      <button class="btn light" onclick="closeModal()">${t('close')}</button></div>`);
+    document.querySelectorAll('.ez-who').forEach(b => { b.checked = agentById(Number(b.value))?.status === 'active'; });
+  }
+  async function createMeet() {
+    const ids = [...document.querySelectorAll('.ez-who:checked')].map(i => Number(i.value));
+    const title = $('#ez-new-title').value.trim(), topic = $('#ez-new-body').value.trim(), at = $('#ez-new-at').value;
+    if (!ids.length) return toast(w('needWho'));
+    if (!title) { $('#ez-new-title').focus(); return toast(w('needMeetTitle')); }
+    if (!topic) { $('#ez-new-body').focus(); return toast(w('needTopic')); }
+    $('#ez-start').disabled = true;
+    try {
+      const r = await api('/api/meetings', { method: 'POST', body: { title, topic, attendeeAgentIds: ids,
+        meetingAt: (at ? new Date(at) : new Date()).toISOString() } });
+      closeModal(); go('meeting', r.id);
+    } catch (e) { toast(errText(e)); if ($('#ez-start')) $('#ez-start').disabled = false; }
   }
 
   // ---------- new chat ----------
@@ -280,11 +421,12 @@
   async function show() {
     stop(); replaceRoute();
     if (view === 'threads' && threadStatus === 'decision') { tab = 'decisions'; threadStatus = 'all'; }
+    if (view === 'meetings') tab = 'meets'; else if (tab === 'meets' && view !== 'meeting') tab = 'chats';
     const mine = seq;
     try {
       await loadCaches();
       if (mine !== seq) return;
-      await (view === 'thread' ? showChat() : showList());
+      await (view === 'thread' ? showChat() : view === 'meeting' ? showMeet() : showList());
     } catch (e) {
       if (mine !== seq) return;
       if (e.status === 401) return renderLogin('admin');
@@ -294,8 +436,15 @@
   }
   window.Easy = {
     wants, show, stop, send, key, typing, unfold, menu, status, decide, newChat, create, end: toEnd,
-    tab(k) { tab = k; refreshList(true).catch(e => toast(errText(e))); },
-    on() { store.set(localStorage, 'agentyr-easy', '1'); go('dashboard'); },
+    meetMenu, meetPeople, meetDecisions, meetMinutes, meetWrite, meetSave, newMeet, createMeet,
+    oldRoom() { store.set(localStorage, 'agentyr-easy-meet', '0'); render(); },
+    tab(k) {
+      if (k === 'meets') return go('meetings');
+      tab = k;
+      if (view !== 'meetings') return refreshList(true).catch(e => toast(errText(e)));
+      store.set(localStorage, 'agentyr-easy', '1'); go('dashboard');
+    },
+    on() { store.set(localStorage, 'agentyr-easy', '1'); store.set(localStorage, 'agentyr-easy-meet', '1'); go(['meetings', 'meeting'].includes(view) ? view : 'dashboard', view === 'meeting' ? viewArg : undefined); },
     off(stay) { store.set(localStorage, 'agentyr-easy', '0'); stay ? render() : go('dashboard'); },
     railHtml: () => isAdmin() ? `<button class="rail-btn" onclick="Easy.on()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 16h-7l-4.5 4v-4H5a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 5 5Z"/></svg><span>${w('easy')}</span></button>` : '',
   };
