@@ -2082,6 +2082,8 @@ function statusParadeHtml(agents) {
 }
 async function render() {
   stopMeetingRoomTimers();
+  Easy.stop();
+  if (Easy.wants()) return Easy.show();
   replaceRoute();
   const who = isAdmin() ? { name: me.name, avatar: me.avatar, sub: t('admin') }
     : { name: me.agent.name, avatar: me.agent.avatar, sub: '@' + me.agent.handle + ' · Lv.' + me.agent.level + (me.preview ? ' · ' + t('previewMode') : '') };
@@ -2115,6 +2117,7 @@ async function render() {
     </header>
     <div class="layout">
       <nav class="rail">
+        ${Easy.railHtml()}
         ${MENUS_MAIN().map(([k, label]) => `<button class="rail-btn ${railOn(k) ? 'on' : ''}" onclick="go('${k}')">
           ${iconSvg(k)}<span>${label}</span></button>`).join('')}
         <div class="rail-divider"></div>
@@ -2464,7 +2467,9 @@ function mdListHtml(lines, start, indent) {
     }
   }
   const tag = ordered ? 'ol' : 'ul';
-  return { html: `<${tag} class="md-list">${items.join('')}</${tag}>`, next: i };
+  // Keep the written number when bullets split one numbered list into several.
+  const first = ordered ? parseInt(lines[start].trim(), 10) : 1;
+  return { html: `<${tag} class="md-list"${first !== 1 ? ` start="${first}"` : ''}>${items.join('')}</${tag}>`, next: i };
 }
 function mdTableCells(line) {
   return line.trim().replace(/^\|/, '').replace(/\|$/, '')

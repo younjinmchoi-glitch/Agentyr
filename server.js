@@ -4462,7 +4462,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 // and in-app browsers (iOS WKWebView) can never serve a stale bundle.
 let assetVer = '', assetVerMtimes = '';
 function currentAssetVer() {
-  const files = ['app.js', 'style.css'].map(f => path.join(__dirname, 'public', f));
+  const files = ['app.js', 'easy.js', 'style.css'].map(f => path.join(__dirname, 'public', f));
   const mtimes = files.map(f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }).join(':');
   if (mtimes !== assetVerMtimes) {
     assetVerMtimes = mtimes;
@@ -4476,6 +4476,7 @@ function serveIndex(res) {
   const v = currentAssetVer();
   const idx = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
     .replace('/app.js', `/app.js?v=${v}`)
+    .replace('/easy.js', `/easy.js?v=${v}`)
     .replace('/style.css', `/style.css?v=${v}`);
   res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store, must-revalidate' });
   return res.end(idx);
