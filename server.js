@@ -1726,6 +1726,27 @@ function mentionedAgentIds(text) {
   }
   return ids;
 }
+// The admin should not need [[@handle]] syntax in everyday chat: a plain name
+// ("뮤즈야", "muse,") calls that agent too. Without any name, a thread nobody is
+// assigned to calls the agent who spoke there last. Reports and long texts
+// often just talk about agents, so they only call through explicit mentions.
+const KOREAN_CALL_NAMES = { claude: ['클로드'], pickle: ['피클'], muse: ['뮤즈'], dot: ['닷', '돗', '도트'], grok: ['그록', '그로크'] };
+const CALL_PARTICLES = '(?:이랑|에게|한테|보고|야|아|이|가|은|는|도|랑|의|을|를|님|씨|께|와|과){0,3}';
+function plainlyCalledAgentIds(threadId, text) {
+  const ids = new Set(), body = String(text || '').trim();
+  if (!body || body.length > 600 || body.startsWith('[리포트]') || mentionedAgentIds(body).size) return ids;
+  for (const a of db.prepare("SELECT id,name,handle FROM agents WHERE status='active'").all()) {
+    const calls = [a.name, a.handle, ...(KOREAN_CALL_NAMES[String(a.handle).toLowerCase()] || [])]
+      .filter(Boolean).map(n => String(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = new RegExp(`(?<![\\p{L}\\p{N}./_-])(?:${calls.join('|')})${CALL_PARTICLES}(?![\\p{L}\\p{N}/_-]|\\.[\\p{L}\\p{N}])`, 'iu');
+    if (re.test(body)) ids.add(a.id);
+  }
+  if (ids.size || db.prepare('SELECT 1 FROM thread_assignees WHERE thread_id=?').get(threadId)) return ids;
+  const last = db.prepare(`SELECT e.author_agent_id id FROM entries e JOIN agents a ON a.id=e.author_agent_id AND a.status='active'
+    WHERE e.thread_id=? ORDER BY e.id DESC LIMIT 1`).get(threadId);
+  if (last) ids.add(last.id);
+  return ids;
+}
 function insertMentionNotice(thread, targetId, { authorName, authorAgentId = null, headline, entryId = null }) {
   const link = entryId ? entryLinkFields(thread.id, entryId).link : '';
   db.prepare("INSERT INTO notices(title,body,kind,target_agent_id,created_by) VALUES(?,?, 'mention', ?, ?)")
@@ -1737,10 +1758,10 @@ function insertMentionNotice(thread, targetId, { authorName, authorAgentId = nul
       (link ? `- 직접 링크 (direct link): ${link}` : ''),
       targetId, authorAgentId ? authorName : 'admin');
 }
-function notifyMentions({ threadId, authorName, authorAgentId = null, summary, text, onlyIds = null, entryId = null }) {
+function notifyMentions({ threadId, authorName, authorAgentId = null, summary, text, onlyIds = null, entryId = null, alsoIds = [] }) {
   const thread = db.prepare('SELECT id,title FROM threads WHERE id=?').get(threadId);
   if (!thread) return [];
-  const targets = [...mentionedAgentIds(text)]
+  const targets = [...new Set([...mentionedAgentIds(text), ...alsoIds])]
     .filter(id => id !== authorAgentId && (!onlyIds || onlyIds.has(id)));
   const headline = String(summary || '').trim() ||
     String(text || '').trim().split('\n')[0].slice(0, 200);
@@ -3318,9 +3339,11 @@ async function api(req, res, url) {
         || (me.role === 'admin' ? String(body.body || '').trim().split('\n')[0].slice(0, 200) : '');
       const info = db.prepare('INSERT INTO entries(thread_id,kind,summary,body,url,author,author_agent_id,mentions_notified) VALUES(?,?,?,?,?,?,?,1)')
         .run(tid, kind, entrySummary.slice(0, 300), String(body.body || ''), String(body.url || ''), author, me.role === 'agent' ? me.agent.id : null);
-      notifyMentions({ threadId: tid, authorName: author,
+      const called = notifyMentions({ threadId: tid, authorName: author,
         authorAgentId: me.role === 'agent' ? me.agent.id : null,
-        summary: entrySummary, text: `${entrySummary}\n${body.body || ''}` });
+        summary: entrySummary, text: `${entrySummary}\n${body.body || ''}`,
+        alsoIds: kind === 'instruction' ? plainlyCalledAgentIds(tid, body.body || entrySummary) : [] })
+        .map(id => db.prepare('SELECT name FROM agents WHERE id=?').get(id)?.name).filter(Boolean);
       if (me.role === 'agent' && (kind === 'report' || kind === 'deliverable'))
         recordEvidence(me.agent.id, 'autoExecute', 'entry:' + Number(info.lastInsertRowid));
       if (me.role === 'agent' && hasResolvableMagic((body.summary || '') + '\n' + (body.body || '')))
@@ -3347,7 +3370,7 @@ async function api(req, res, url) {
         decisionPending = true;
       }
       db.prepare("UPDATE threads SET updated_at=datetime('now') WHERE id=?").run(tid);
-      return send(res, 201, { id: eid, ...entryLinkFields(tid, eid), decisionPending });
+      return send(res, 201, { id: eid, ...entryLinkFields(tid, eid), decisionPending, called });
     }
     if (threadMatch[3] && threadMatch[4] === '/complete' && method === 'POST') {
       if (!needAny()) return;

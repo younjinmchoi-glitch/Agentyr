@@ -8,7 +8,7 @@
     chats: '대화', decisions: '내 리포트', toDecide: '지금 결정할 것', noReport: '아직 리포트가 없어요. 도착하면 여기에 나타나요.', oldReports: '지난 리포트', replyReport: '리포트에 답하기', all: '전체 메뉴', easy: '쉬운 화면',
     newChat: '+ 새 대화', noChats: '아직 대화가 없어요. 위의 "새 대화"를 눌러 시작하세요.',
     finished: '끝난 대화', back: '뒤로', more: '더보기',
-    me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
+    calledTo: '에게 알렸어요', me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
     slow: '에이전트가 확인하면 답이 여기에 나타나요. 조금 걸릴 수 있어요.', answered: '답했어요', waiting: '기다리는 중',
     asks: '답을 기다리고 있어요', held: '나중에 정하기로 했어요', yes: '좋아, 진행해', later: '나중에 정할게', no: '하지 마', own: '직접 답하기',
     yesQ: '이대로 진행하라고 할까요?', noQ: '이 일은 하지 말라고 할까요?',
@@ -28,6 +28,7 @@
     newChat: '+ New chat', noChats: 'No chats yet. Press "New chat" above to start.',
     finished: 'Finished chats', back: 'Back', more: 'More',
     me: 'Me', nobody: 'No agents here yet', ph: 'Write a message', send: 'Send',
+    calledTo: ' notified',
     slow: 'Replies appear here once the agents check in. It may take a while.', answered: 'Replied', waiting: 'Waiting for',
     asks: 'is waiting for your answer', held: 'You put this off for later', yes: 'Yes, go ahead', later: 'Decide later', no: "Don't do it", own: 'Write an answer',
     yesQ: 'Tell them to go ahead with this?', noQ: 'Tell them not to do this?',
@@ -273,7 +274,10 @@
     try {
       if (to.kind === 'meeting') await api(`/api/meetings/${to.id}/messages`, { method: 'POST', body: { body: text,
         clientMsgId: Date.now() + '-' + Math.random().toString(36).slice(2) } });
-      else await api(`/api/threads/${id}/entries`, { method: 'POST', body: { kind: 'instruction', body: text } });
+      else {
+        const { called } = await api(`/api/threads/${id}/entries`, { method: 'POST', body: { kind: 'instruction', body: text } });
+        if (called?.length) toast(called.join(', ') + w('calledTo'));
+      }
       store.set(sessionStorage, draftKey(id), '');
       if (chatId === id && $('#ez-input')) {
         if ($('#ez-input').value.trim() === text) $('#ez-input').value = '';
