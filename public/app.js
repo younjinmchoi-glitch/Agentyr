@@ -2225,6 +2225,8 @@ window.addEventListener('popstate', (e) => {
   const r = parseRouteHash() || { view: 'dashboard', arg: null };
   const scroll = e.state?.scroll || 0;
   go(r.view, r.arg, { fromHistory: true }).then(() => {
+    // Chat rooms in easy mode open at the newest message by themselves.
+    if (Easy.wants() && ['thread', 'meeting'].includes(view)) return;
     const m = $('#main'); if (m) m.scrollTop = scroll;
   });
 });

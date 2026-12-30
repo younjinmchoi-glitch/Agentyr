@@ -1,12 +1,13 @@
-// Easy mode: a chat-style screen for the admin ("Chats", "Meetings" and
-// "Needs my answer"). It only re-presents existing threads and meetings
+// Easy mode: a chat-style screen for the admin ("My report", "Chats" and
+// "Meetings"). The report is the newest entry starting with "[리포트]" in the
+// active thread whose title starts the same way, plus decisions waiting. It only re-presents existing threads and meetings
 // through the same API; every full screen stays available behind "All menus".
 // Loaded before app.js, whose render() hands over when Easy.wants() is true.
 (() => {
   const KO = {
-    chats: '대화', decisions: '내가 결정할 것', all: '전체 메뉴', easy: '쉬운 화면',
+    chats: '대화', decisions: '내 리포트', toDecide: '지금 결정할 것', noReport: '아직 리포트가 없어요. 도착하면 여기에 나타나요.', oldReports: '지난 리포트', replyReport: '리포트에 답하기', all: '전체 메뉴', easy: '쉬운 화면',
     newChat: '+ 새 대화', noChats: '아직 대화가 없어요. 위의 "새 대화"를 눌러 시작하세요.',
-    noDecisions: '지금은 결정할 것이 없어요.', finished: '끝난 대화', back: '뒤로', more: '더보기',
+    finished: '끝난 대화', back: '뒤로', more: '더보기',
     me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
     slow: '에이전트가 확인하면 답이 여기에 나타나요. 조금 걸릴 수 있어요.', answered: '답했어요', waiting: '기다리는 중',
     asks: '답을 기다리고 있어요', held: '나중에 정하기로 했어요', yes: '좋아, 진행해', later: '나중에 정할게', no: '하지 마', own: '직접 답하기',
@@ -23,9 +24,9 @@
     minutes: '회의록 보기', endMeet: '회의 끝내기', oldRoom: '예전 회의실 화면', meetTitle: '회의 이름', meetTitlePh: '예: 워크숍 대상 정하기', meetTopic: '무엇을 정하고 싶나요?', meetTopicPh: '예: 세 가지 중 하나를 고르고, 이유와 반대 의견을 말해줘.', whoMeet: '누가 참석하나요?', timeOf: '시간 정하기 (안 정하면 지금 시작)', needMeetTitle: '회의 이름을 써주세요', needTopic: '무엇을 정할지 써주세요', needWhat: '정한 내용을 써주세요', today: '오늘', yesterday: '어제', fresh: '새 메시지 보기',
   };
   const EN = {
-    chats: 'Chats', decisions: 'Needs my answer', all: 'All menus', easy: 'Easy view',
+    chats: 'Chats', decisions: 'My report', toDecide: 'To decide now', noReport: 'No report yet. It will appear here.', oldReports: 'Earlier reports', replyReport: 'Reply to the report', all: 'All menus', easy: 'Easy view',
     newChat: '+ New chat', noChats: 'No chats yet. Press "New chat" above to start.',
-    noDecisions: 'Nothing needs your answer right now.', finished: 'Finished chats', back: 'Back', more: 'More',
+    finished: 'Finished chats', back: 'Back', more: 'More',
     me: 'Me', nobody: 'No agents here yet', ph: 'Write a message', send: 'Send',
     slow: 'Replies appear here once the agents check in. It may take a while.', answered: 'Replied', waiting: 'Waiting for',
     asks: 'is waiting for your answer', held: 'You put this off for later', yes: 'Yes, go ahead', later: 'Decide later', no: "Don't do it", own: 'Write an answer',
@@ -47,7 +48,7 @@
     set(s, k, v) { try { v ? s.setItem(k, v) : s.removeItem(k); } catch {} },
   };
   const draftKey = (id) => 'agentyr-easy-draft-' + id;
-  let tab = 'chats', pollTimer = null, stream = null, seq = 0, chatId = null, room = null, chatSig = '', listSig = '', sending = false;
+  let tab = 'decisions', pollTimer = null, stream = null, seq = 0, chatId = null, room = null, chatSig = '', listSig = '', sending = false;
 
   const isOn = () => store.get(localStorage, 'agentyr-easy') !== '0';
   // Meetings open as a chat even when the rest runs on the full screens;
@@ -113,15 +114,31 @@
       ${open.map(meetRowHtml).join('') || `<p class="ez-empty">${w('noMeets')}</p>`}
       ${ended.length ? `<details class="ez-done" ${open.length ? '' : 'open'}><summary>${w('endedMeets')} ${ended.length}</summary>${ended.map(meetRowHtml).join('')}</details>` : ''}`;
   }
-  function listHtml(threads, meetings) {
-    const live = threads.filter(x => x.status !== 'archived');
+  const TAG = /^\s*\[(?:리포트|report)\]\s*/i;
+  const isReport = (x) => TAG.test(x.title);
+  function reportHtml(thread, entries, asks) {
+    const reports = entries.filter(e => TAG.test(e.body || e.summary || '')).reverse();
+    const one = (e) => {
+      const lines = String(e.body || e.summary).trim().split('\n');
+      return { title: lines[0].replace(TAG, '').trim() || dayLabel(e.created_at), body: lines.slice(1).join('\n').trim() };
+    };
+    const top = reports[0] && one(reports[0]);
+    return `${asks.length ? `<section class="ez-now"><h2>${w('toDecide')}</h2>${asks.map(x => `<article class="ez-ask-card"><button class="ez-ask-title" onclick="go('thread',${x.id})">${esc(x.title)} ›</button>${askHtml(x)}</article>`).join('')}</section>` : ''}
+      ${top ? `<article class="ez-report"><header><h1>${esc(top.title)}</h1><small>${esc(reports[0].author_agent_id ? reports[0].author : w('me'))} · ${dayLabel(reports[0].created_at)} ${clock(reports[0].created_at)}</small></header>
+        ${mdHtml(top.body)}
+        <button class="btn" onclick="go('thread',${thread.id})">${w('replyReport')}</button></article>`
+        : `<p class="ez-empty">${w('noReport')}</p>`}
+      ${reports.length > 1 ? `<details class="ez-done"><summary>${w('oldReports')} ${reports.length - 1}</summary>${reports.slice(1, 15).map(e => { const o = one(e);
+        return `<details class="ez-old"><summary>${esc(o.title)}</summary><div class="ez-report">${mdHtml(o.body)}</div></details>`; }).join('')}</details>` : ''}`;
+  }
+  function listHtml(threads, meetings, report) {
+    const live = threads.filter(x => x.status !== 'archived' && !isReport(x));
     const asks = decisionQueueOrder(live.filter(x => x.decision_pending));
     const open = live.filter(x => x.status === 'active'), done = live.filter(x => x.status === 'done');
     const tabBtn = (k, label, n) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" onclick="Easy.tab('${k}')">${label}${n ? `<i>${n}</i>` : ''}</button>`;
-    return `<div class="ez-tabs" role="tablist">${tabBtn('chats', w('chats'), 0)}${tabBtn('meets', w('meets'), 0)}${tabBtn('decisions', w('decisions'), asks.length)}</div>
+    return `<div class="ez-tabs" role="tablist">${tabBtn('decisions', w('decisions'), asks.length)}${tabBtn('chats', w('chats'), 0)}${tabBtn('meets', w('meets'), 0)}</div>
       ${tab === 'meets' ? meetListHtml(meetings) : tab === 'decisions'
-        ? asks.map(x => `<article class="ez-ask-card"><button class="ez-ask-title" onclick="go('thread',${x.id})">${esc(x.title)} ›</button>${askHtml(x)}</article>`).join('')
-          || `<p class="ez-empty">${w('noDecisions')}</p>`
+        ? reportHtml(report?.thread, report?.entries || [], asks)
         : `<button class="btn ez-new" onclick="Easy.newChat()">${w('newChat')}</button>
           ${open.map(rowHtml).join('') || `<p class="ez-empty">${w('noChats')}</p>`}
           ${done.length ? `<details class="ez-done"><summary>${w('finished')} ${done.length}</summary>${done.map(rowHtml).join('')}</details>` : ''}`}`;
@@ -129,14 +146,16 @@
   async function refreshList(force) {
     const mine = seq;
     const [{ threads }, { meetings }] = await Promise.all([api('/api/threads'), tab === 'meets' ? api('/api/meetings') : { meetings: [] }]);
+    const book = tab === 'decisions' && threads.find(x => isReport(x) && x.status === 'active');
+    const report = book ? await api('/api/threads/' + book.id) : null;
     const el = $('#ez-list');
     if (mine !== seq || !el) return;
-    const sig = JSON.stringify([tab, new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
+    const sig = JSON.stringify([tab, report?.entries.map(e => [e.id, e.edited_at]), new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
       meetings.map(m => [m.id, m.title, m.state, m.messageCount, m.attendees.length])]);
     if (!force && sig === listSig) return;
     listSig = sig;
-    const wasOpen = el.querySelector('.ez-done')?.open;
-    el.innerHTML = listHtml(threads, meetings);
+    const wasOpen = el.querySelector(':scope > .ez-done')?.open;
+    el.innerHTML = listHtml(threads, meetings, report);
     if (wasOpen !== undefined && !force && el.querySelector('.ez-done')) el.querySelector('.ez-done').open = wasOpen;
   }
   async function showList() {
@@ -421,6 +440,8 @@
   async function show() {
     stop(); replaceRoute();
     if (view === 'threads' && threadStatus === 'decision') { tab = 'decisions'; threadStatus = 'all'; }
+    // Opened straight into a chat (reload, link): "back" leads to the chats.
+    if (view === 'thread' && !listSig) tab = 'chats';
     if (view === 'meetings') tab = 'meets'; else if (tab === 'meets' && view !== 'meeting') tab = 'chats';
     const mine = seq;
     try {
