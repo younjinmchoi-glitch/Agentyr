@@ -4563,7 +4563,7 @@ server.listen(PORT, () => console.log(`[agentyr] http://localhost:${PORT}  data=
 // name. Only the fixed task (or the one message addressed to Gemini) is sent,
 // never the rest of a chat. The key stays in settings and is never returned.
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-const GEMINI_MODELS = (process.env.GEMINI_MODEL || 'gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash').split(',').map(x => x.trim()).filter(Boolean);
+const GEMINI_MODELS = (process.env.GEMINI_MODEL || 'gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite').split(',').map(x => x.trim()).filter(Boolean);
 const GEMINI_DAILY_CALLS = 6, GEMINI_START_MIN = 5 * 60 + 30;
 const geminiKey = () => process.env.GEMINI_API_KEY || getSetting('gemini_api_key');
 const geminiAgent = () => db.prepare("SELECT * FROM agents WHERE handle='gemini' COLLATE NOCASE").get();
