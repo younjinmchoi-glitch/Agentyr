@@ -187,7 +187,7 @@
     const book = tab === 'decisions' && threads.find(x => isReport(x) && x.status === 'active');
     const report = book ? await api('/api/threads/' + book.id) : null;
     // Only chats named for it are read; opening every chat would be heavy.
-    const huntRows = tab === 'decisions' ? threads.filter(x => x.status === 'active' && /기회|발견|영감|finds?\b/i.test(x.title) && !isReport(x)).slice(0, 3) : [];
+    const huntRows = tab === 'decisions' ? threads.filter(x => x.status === 'active' && /^\s*[^[\s].*(?:찾기|발견)|^\s*[^[\s].*finds?\b/i.test(x.title)).slice(0, 3) : [];
     const hunts = await Promise.all(huntRows.map(x => api('/api/threads/' + x.id)));
     const finds = hunts.flatMap(findsIn).sort((a, b) => b.id - a.id);
     const el = $('#ez-list');
