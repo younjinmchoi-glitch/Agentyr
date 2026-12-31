@@ -1730,7 +1730,7 @@ function mentionedAgentIds(text) {
 // ("뮤즈야", "muse,") calls that agent too. Without any name, a thread nobody is
 // assigned to calls the agent who spoke there last. Reports and long texts
 // often just talk about agents, so they only call through explicit mentions.
-const KOREAN_CALL_NAMES = { claude: ['클로드'], pickle: ['피클'], muse: ['뮤즈'], dot: ['닷', '돗', '도트'], grok: ['그록', '그로크'] };
+const KOREAN_CALL_NAMES = { claude: ['클로드'], pickle: ['피클'], muse: ['뮤즈'], dot: ['닷', '돗', '도트'], grok: ['그록', '그로크'], gemini: ['제미나이', '재미나이', '제미니'] };
 const CALL_PARTICLES = '(?:이랑|에게|한테|보고|야|아|이|가|은|는|도|랑|의|을|를|님|씨|께|와|과){0,3}';
 function plainlyCalledAgentIds(threadId, text) {
   const ids = new Set(), body = String(text || '').trim();
@@ -2444,6 +2444,14 @@ async function api(req, res, url) {
         unackedNotices: un[a.id] || 0, workCounts: agentWorkCounts(a.id),
         currentWork: canSeeWork ? agentCurrentWork(a.id) : null })),
       admin: { name: getSetting('admin_name'), avatar: getSetting('admin_avatar') } });
+  }
+  if (p === '/api/gemini' && method === 'GET') { if (!needAdmin()) return; return send(res, 200, geminiView()); }
+  if (p === '/api/gemini' && method === 'POST') {
+    if (!needAdmin()) return;
+    const key = String(body.key || '').trim();
+    if (!/^[\w.-]{20,200}$/.test(key)) return send(res, 400, { error: 'key format', code: 'key' });
+    try { await geminiConnect(key); } catch (e) { return send(res, 400, { error: e.message, code: e.code || 'api' }); }
+    return send(res, 200, geminiView());
   }
   if (p === '/api/agents' && method === 'POST') {
     if (!needAdmin()) return;
@@ -3342,6 +3350,7 @@ async function api(req, res, url) {
       const called = notifyMentions({ threadId: tid, authorName: author,
         authorAgentId: me.role === 'agent' ? me.agent.id : null,
         summary: entrySummary, text: `${entrySummary}\n${body.body || ''}`,
+        entryId: Number(info.lastInsertRowid),
         alsoIds: kind === 'instruction' ? plainlyCalledAgentIds(tid, body.body || entrySummary) : [] })
         .map(id => db.prepare('SELECT name FROM agents WHERE id=?').get(id)?.name).filter(Boolean);
       if (me.role === 'agent' && (kind === 'report' || kind === 'deliverable'))
@@ -4548,5 +4557,131 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(PORT, () => console.log(`[agentyr] http://localhost:${PORT}  data=${DATA_DIR}`));
+// ---------- built-in Gemini agent ----------
+// The Gemini app cannot reach other sites, so this server calls the Gemini
+// API itself: one searched find a day, plus answers when the admin calls it by
+// name. Only the fixed task (or the one message addressed to Gemini) is sent,
+// never the rest of a chat. The key stays in settings and is never returned.
+const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+const GEMINI_MODELS = (process.env.GEMINI_MODEL || 'gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash').split(',').map(x => x.trim()).filter(Boolean);
+const GEMINI_DAILY_CALLS = 6, GEMINI_START_MIN = 5 * 60 + 30;
+const geminiKey = () => process.env.GEMINI_API_KEY || getSetting('gemini_api_key');
+const geminiAgent = () => db.prepare("SELECT * FROM agents WHERE handle='gemini' COLLATE NOCASE").get();
+const geminiView = () => ({ connected: !!(geminiKey() && geminiAgent()), lastError: getSetting('gemini_last_error') || null });
+const seoulNow = () => { const d = new Date(Date.now() + 9 * 3600e3); return { day: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
+let geminiBusy = false;
+async function geminiAsk(input, key = geminiKey()) {
+  let failure = null;
+  const models = [...new Set([getSetting('gemini_model'), ...GEMINI_MODELS].filter(Boolean))];
+  for (const model of models) {
+    let res, data;
+    try {
+      res = await fetch(GEMINI_API_BASE + '/v1beta/interactions', { method: 'POST', signal: AbortSignal.timeout(120000),
+        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, input, tools: [{ type: 'google_search' }] }) });
+      data = await res.json().catch(() => ({}));
+    } catch { throw Object.assign(new Error('network'), { code: 'network' }); }
+    if (!res.ok) {
+      const detail = String(data?.error?.message || data?.[0]?.error?.message || '').split(key).join('***').slice(0, 300);
+      const badKey = res.status === 401 || /api key/i.test(detail);
+      failure = Object.assign(new Error(`${res.status} ${detail}`), { code: badKey ? 'key' : res.status === 429 ? 'quota' : res.status === 403 ? 'denied' : 'api' });
+      if (badKey) throw failure;
+      continue;
+    }
+    const blocks = (data.steps || []).filter(x => x.type === 'model_output').flatMap(x => x.content || []).filter(x => x.type === 'text');
+    const text = blocks.map(b => b.text || '').join('').trim();
+    if (!text) { failure = Object.assign(new Error('empty answer'), { code: 'api' }); continue; }
+    setSetting('gemini_model', model);
+    const seen = new Map();
+    for (const a of blocks.flatMap(b => b.annotations || [])) if (a.type === 'url_citation' && /^https?:\/\//.test(a.url || '') && !seen.has(a.url)) seen.set(a.url, a.title || '');
+    const links = [];
+    for (const [url, title] of [...seen].slice(0, 6)) {
+      const real = await geminiRealUrl(url);
+      if (!links.some(l => l.url === real)) links.push({ url: real, title });
+      if (links.length === 3) break;
+    }
+    return { text, links };
+  }
+  throw failure || Object.assign(new Error('no model'), { code: 'api' });
+}
+// Search citations are temporary Google redirect links; keep the real address.
+async function geminiRealUrl(url) {
+  if (!url.startsWith('https://vertexaisearch.cloud.google.com/')) return url;
+  try {
+    const r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    const to = r.headers.get('location') || '';
+    return /^https?:\/\//.test(to) ? to : url;
+  } catch { return url; }
+}
+function geminiPost(threadId, summary, body) {
+  const a = geminiAgent();
+  const info = db.prepare("INSERT INTO entries(thread_id,kind,summary,body,url,author,author_agent_id,mentions_notified) VALUES(?,'report',?,?,'',?,?,1)")
+    .run(threadId, summary.slice(0, 300), body, a.name, a.id);
+  db.prepare("UPDATE threads SET updated_at=datetime('now') WHERE id=?").run(threadId);
+  recordEvidence(a.id, 'autoExecute', 'entry:' + Number(info.lastInsertRowid));
+}
+const geminiSources = (links) => links.length ? '\n\n출처\n' + links.map(l => `- ${l.title ? l.title.replace(/[\[\]\n]/g, ' ').slice(0, 80) + ': ' : ''}${l.url}`).join('\n') : '';
+const geminiHunt = () => db.prepare("SELECT * FROM threads WHERE status='active' AND title LIKE '%찾기%' AND title NOT LIKE '[%' ORDER BY id LIMIT 1").get();
+async function geminiFind() {
+  const thread = geminiHunt(), a = geminiAgent();
+  if (!thread) throw Object.assign(new Error('no chat'), { code: 'chat' });
+  const before = db.prepare("SELECT body FROM entries WHERE author_agent_id=? AND body LIKE '[발견]%' ORDER BY id DESC LIMIT 40").all(a.id)
+    .map(e => e.body.split('\n')[0].replace('[발견]', '').trim());
+  const { text, links } = await geminiAsk(`구글 검색을 꼭 사용해서, 동네 기록, 사진책, 전시, 패턴 랭귀지, 지역 기획, 독립출판 가운데 하나로 실제로 일을 하고 돈을 버는 사람이나 작은 팀 하나를 찾아줘. 한국과 해외를 번갈아 찾고, 유튜브 영상이 있으면 함께 봐줘.
+첫 줄에는 그 이름만 써줘. 그 아래에 이 다섯 줄을 "- 항목: 내용" 모양으로 써줘: 사람, 만든 것, 돈을 낸 곳, 한국의 빈자리, 작은 첫걸음.
+쉬운 한국어로 한 줄에 한두 문장만 써줘. 검색으로 확인하지 못한 것은 "미확인"이라고 써줘. 공개된 일과 사업만 다루고 사생활은 쓰지 마. 학회와 합기도는 빼줘. 링크는 쓰지 마. 인사말도 쓰지 마.${before.length ? '\n이미 알려준 이름은 빼줘: ' + before.join(', ') : ''}`);
+  if (!links.length) throw Object.assign(new Error('no sources'), { code: 'sources' });
+  const lines = text.split('\n'), name = lines[0].replace(/^[#*\s-]+|[*\s]+$/g, '').slice(0, 120) || '새로 찾은 사람';
+  geminiPost(thread.id, name, `[발견] ${name}\n${lines.slice(1).join('\n').trim()}${geminiSources(links)}`);
+}
+async function geminiTick() {
+  const a = geminiAgent();
+  if (geminiBusy || !geminiKey() || !a || a.status !== 'active') return;
+  geminiBusy = true;
+  const { day, min } = seoulNow();
+  const calls = () => { const [d, n] = getSetting('gemini_calls').split('|'); return d === day ? Number(n) : 0; };
+  const count = () => setSetting('gemini_calls', `${day}|${calls() + 1}`);
+  try {
+    const notices = db.prepare(`SELECT n.* FROM notices n LEFT JOIN notice_acks k ON k.notice_id=n.id AND k.agent_id=?
+      WHERE n.target_agent_id=? AND k.notice_id IS NULL ORDER BY n.id LIMIT 20`).all(a.id, a.id);
+    for (const n of notices) {
+      const at = n.kind === 'mention' && n.created_by === 'admin' && /#\/thread\/(\d+)\/(\d+)/.exec(n.body || '');
+      const e = at && db.prepare('SELECT * FROM entries WHERE id=? AND thread_id=? AND author_agent_id IS NULL').get(Number(at[2]), Number(at[1]));
+      if (e && calls() >= GEMINI_DAILY_CALLS) continue; // answered tomorrow
+      db.prepare('INSERT OR IGNORE INTO notice_acks(notice_id,agent_id) VALUES(?,?)').run(n.id, a.id);
+      if (!e) continue;
+      count();
+      let answer;
+      try { answer = await geminiAsk(`너는 여러 에이전트가 함께 쓰는 대화방의 "제미나이"야. 주인이 아래 말을 남겼어. 너에게 한 말에만 쉬운 한국어로 짧게 답해줘. 사실은 구글 검색으로 확인하고, 모르는 것은 "미확인"이라고 써줘. 가입, 연락, 결제는 할 수 없어.\n\n${String(e.body || e.summary).slice(0, 3000)}`); }
+      catch (err) { db.prepare('DELETE FROM notice_acks WHERE notice_id=? AND agent_id=?').run(n.id, a.id); throw err; }
+      const { text, links } = answer;
+      geminiPost(e.thread_id, text.split('\n')[0].replace(/[#*]/g, '').trim(), text + geminiSources(links));
+    }
+    const [tryDay, tries, tryAt] = getSetting('gemini_try').split('|');
+    const used = tryDay === day ? Number(tries) : 0;
+    if (getSetting('gemini_done') !== day && min >= GEMINI_START_MIN && used < 3 && (!used || Date.now() - Number(tryAt) > 10 * 60000)) {
+      setSetting('gemini_try', `${day}|${used + 1}|${Date.now()}`);
+      count(); recordCheck(a.id, 'gemini');
+      await geminiFind();
+      setSetting('gemini_done', day);
+    }
+    if (getSetting('gemini_last_error') && getSetting('gemini_done') === day) setSetting('gemini_last_error', '');
+  } catch (e) {
+    setSetting('gemini_last_error', e.code || 'api');
+    console.error('[agentyr] gemini:', e.message);
+  } finally { geminiBusy = false; }
+}
+async function geminiConnect(key) {
+  await geminiAsk('구글 검색으로 오늘 서울 날씨를 확인해서 한 줄로 말해줘.', key);
+  setSetting('gemini_api_key', key); setSetting('gemini_last_error', ''); setSetting('gemini_try', ''); 
+  if (!geminiAgent()) db.prepare("INSERT INTO agents(name,handle,avatar,capabilities,skills_required,self_check_required,token_legacy) VALUES('gemini','gemini','muse','[]',0,0,0)").run();
+  db.prepare(`UPDATE agents SET status='active', skills_required=0, self_check_required=0, connection_type='api', interval_minutes=1440, intro_done=1,
+    role=CASE WHEN COALESCE(role,'')='' THEN '구글 검색으로 사람과 시장 찾기' ELSE role END,
+    intro=CASE WHEN COALESCE(intro,'')='' THEN '사이트가 직접 부르는 제미나이입니다. 매일 아침 5시 30분에 하나씩 찾아옵니다.' ELSE intro END WHERE id=?`).run(geminiAgent().id);
+  const thread = geminiHunt();
+  if (thread) db.prepare('INSERT OR IGNORE INTO thread_assignees(thread_id,agent_id) VALUES(?,?)').run(thread.id, geminiAgent().id);
+  setTimeout(geminiTick, 500);
+}
+setInterval(geminiTick, 60000).unref();
 setInterval(() => flashdriveSyncOnce(), 30000).unref();
 setTimeout(() => flashdriveSyncOnce(), 5000).unref();

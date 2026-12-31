@@ -8,6 +8,8 @@
     chats: '대화', decisions: '내 리포트', toDecide: '지금 결정할 것', noReport: '아직 리포트가 없어요. 도착하면 여기에 나타나요.', oldReports: '지난 리포트', replyReport: '리포트에 답하기', all: '전체 메뉴', easy: '쉬운 화면',
     newChat: '+ 새 대화', noChats: '아직 대화가 없어요. 위의 "새 대화"를 눌러 시작하세요.',
     finished: '끝난 대화', back: '뒤로', more: '더보기',
+    gemAdd: '제미나이 연결하기', gemTitle: '제미나이 연결하기', gem1: '구글에서 열쇠(API 키) 만들기', gem2: '만든 열쇠를 여기에 붙여넣기', gemGo: '연결하기', gemWait: '확인하고 있어요. 1분쯤 걸릴 수 있어요.', gemOk: '제미나이를 연결했어요. 첫 결과가 곧 올라와요.', gemSafe: '열쇠는 이 사이트 안에만 저장되고 다시 보이지 않아요. 채팅창에는 붙여넣지 마세요.', gemBad: '제미나이에 문제가 있어요',
+    gemErr: { key: '열쇠가 맞지 않아요. 다시 복사해 주세요.', quota: '무료 사용량을 넘었거나, 구글 검색을 쓰려면 결제 등록이 필요해요.', denied: '구글이 이 열쇠로는 허락하지 않았어요.', network: '구글에 연결하지 못했어요. 잠시 뒤에 다시 해주세요.', sources: '출처가 있는 것을 찾지 못했어요. 다음에 다시 찾을게요.', chat: '"찾기" 대화가 없어요.', api: '구글 쪽에서 오류가 났어요.' },
     brought: '오늘 가져왔어요', noFind: '아직 안 가져왔어요', openFind: '자세히 보기', finds: '새로 찾은 것', oldFinds: '확인한 것', seen: '확인', seenDone: '확인 완료', allSeen: '모두 확인했어요. 다음 것이 오면 여기에 나타나요.', nextPlease: '확인했어요. 다음에는 새로운 것을 하나 찾아 주세요.', askedNext: '에게 다음 것을 부탁했어요', calledTo: '에게 알렸어요', me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
     slow: '에이전트가 확인하면 답이 여기에 나타나요. 조금 걸릴 수 있어요.', answered: '답했어요', waiting: '기다리는 중',
     asks: '답을 기다리고 있어요', held: '나중에 정하기로 했어요', yes: '좋아, 진행해', later: '나중에 정할게', no: '하지 마', own: '직접 답하기',
@@ -28,6 +30,8 @@
     newChat: '+ New chat', noChats: 'No chats yet. Press "New chat" above to start.',
     finished: 'Finished chats', back: 'Back', more: 'More',
     me: 'Me', nobody: 'No agents here yet', ph: 'Write a message', send: 'Send',
+    gemAdd: 'Connect Gemini', gemTitle: 'Connect Gemini', gem1: 'Create a key (API key) at Google', gem2: 'Paste the key here', gemGo: 'Connect', gemWait: 'Checking. This can take a minute.', gemOk: 'Gemini is connected. Its first find is on the way.', gemSafe: 'The key is stored only on this site and never shown again. Do not paste it into a chat.', gemBad: 'Gemini has a problem',
+    gemErr: { key: 'That key does not work. Please copy it again.', quota: 'The free quota is used up, or Google Search needs billing turned on.', denied: 'Google refused this key.', network: 'Could not reach Google. Try again shortly.', sources: 'Found nothing with a source. It will try again.', chat: 'There is no "찾기" chat.', api: 'Google returned an error.' },
     brought: 'Delivered today', noFind: 'Nothing yet today', openFind: 'Show details', finds: 'New finds', oldFinds: 'Checked', seen: 'Check', seenDone: 'Checked', allSeen: 'All checked. The next find will appear here.', nextPlease: 'Checked. Please bring one new find next time.', askedNext: ' was asked for the next one', calledTo: ' notified',
     slow: 'Replies appear here once the agents check in. It may take a while.', answered: 'Replied', waiting: 'Waiting for',
     asks: 'is waiting for your answer', held: 'You put this off for later', yes: 'Yes, go ahead', later: 'Decide later', no: "Don't do it", own: 'Write an answer',
@@ -146,12 +150,26 @@
     } catch (err) { box.checked = !box.checked; toast(errText(err)); }
     finally { box.disabled = false; }
   }
-  function watchHtml(hunts, finds) {
+  async function gemini() {
+    const key = $('#ez-gem-key').value.trim(), say = $('#ez-gem-say'), go = $('#ez-gem-go');
+    if (!key) return $('#ez-gem-key').focus();
+    go.disabled = true; say.textContent = w('gemWait');
+    try { await api('/api/gemini', { method: 'POST', body: { key } }); closeModal(); toast(w('gemOk')); listSig = ''; await loadCaches(); await refreshList(); }
+    catch (e) { say.textContent = w('gemErr')[e.data?.code || e.code] || w('gemErr').api; go.disabled = false; }
+  }
+  const geminiForm = () => modal(`<h2>${w('gemTitle')}</h2>
+    <p><b>1.</b> <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">${w('gem1')} ›</a></p>
+    <label for="ez-gem-key"><b>2.</b> ${w('gem2')}</label><input id="ez-gem-key" type="password" autocomplete="off" spellcheck="false">
+    <p class="muted">${w('gemSafe')}</p><p id="ez-gem-say" role="status"></p>
+    <div class="row"><button class="btn" id="ez-gem-go" onclick="Easy.gemini()">${w('gemGo')}</button><button class="btn light" onclick="closeModal()">${t('close')}</button></div>`);
+  function watchHtml(hunts, finds, gem) {
     const today = new Date().toDateString(), team = new Map();
     hunts.forEach(h => people(h.thread).forEach(a => team.set(a.id, a)));
     const came = new Set(finds.filter(e => dayKey(e.created_at) === today).map(e => e.author_agent_id));
     const all = [...team.values()], part = (cls, label, list) => list.length ? `<p class="${cls}"><b>${label}</b> ${list.map(a => esc(a.name)).join(', ')}</p>` : '';
-    return all.length ? `<section class="ez-watch">${part('yes', w('brought'), all.filter(a => came.has(a.id)))}${part('no', w('noFind'), all.filter(a => !came.has(a.id)))}</section>` : '';
+    return all.length ? `<section class="ez-watch">${part('yes', w('brought'), all.filter(a => came.has(a.id)))}${part('no', w('noFind'), all.filter(a => !came.has(a.id)))}
+      ${!gem ? '' : !gem.connected ? `<button class="ez-gem-add" onclick="Easy.geminiForm()">+ ${w('gemAdd')}</button>`
+        : gem.lastError ? `<p class="no"><b>${w('gemBad')}</b> ${w('gemErr')[gem.lastError] || w('gemErr').api}</p>` : ''}</section>` : '';
   }
   function findsHtml(finds) {
     if (!finds.length) return '';
@@ -167,7 +185,7 @@
     return `<section class="ez-finds"><h2>${w('finds')} ${fresh.length || ''}</h2>${fresh.map(card).join('') || `<p class="ez-empty">${w('allSeen')}</p>`}
       ${old.length ? `<details class="ez-done"><summary>${w('oldFinds')} ${old.length}</summary>${old.map(card).join('')}</details>` : ''}</section>`;
   }
-  function reportHtml(thread, entries, asks, finds, hunts) {
+  function reportHtml(thread, entries, asks, finds, hunts, gem) {
     const reports = entries.filter(e => TAG.test(e.body || e.summary || '')).reverse();
     const one = (e) => {
       const lines = String(e.body || e.summary).trim().split('\n');
@@ -175,7 +193,7 @@
     };
     const top = reports[0] && one(reports[0]);
     return `${asks.length ? `<section class="ez-now"><h2>${w('toDecide')}</h2>${asks.map(x => `<article class="ez-ask-card"><button class="ez-ask-title" onclick="go('thread',${x.id})">${esc(x.title)} ›</button>${askHtml(x)}</article>`).join('')}</section>` : ''}
-      ${watchHtml(hunts, finds)}${findsHtml(finds)}
+      ${watchHtml(hunts, finds, gem)}${findsHtml(finds)}
       ${top ? `<article class="ez-report"><header><h1>${esc(top.title)}</h1><small>${esc(reports[0].author_agent_id ? reports[0].author : w('me'))} · ${dayLabel(reports[0].created_at)} ${clock(reports[0].created_at)}</small></header>
         ${mdHtml(top.body)}
         <button class="btn" onclick="go('thread',${thread.id})">${w('replyReport')}</button></article>`
@@ -183,14 +201,14 @@
       ${reports.length > 1 ? `<details class="ez-done"><summary>${w('oldReports')} ${reports.length - 1}</summary>${reports.slice(1, 15).map(e => { const o = one(e);
         return `<details class="ez-old"><summary>${esc(o.title)}</summary><div class="ez-report">${mdHtml(o.body)}</div></details>`; }).join('')}</details>` : ''}`;
   }
-  function listHtml(threads, meetings, report, finds, hunts) {
+  function listHtml(threads, meetings, report, finds, hunts, gem) {
     const live = threads.filter(x => x.status !== 'archived' && !isReport(x));
     const asks = decisionQueueOrder(live.filter(x => x.decision_pending));
     const open = live.filter(x => x.status === 'active'), done = live.filter(x => x.status === 'done');
     const tabBtn = (k, label, n) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" onclick="Easy.tab('${k}')">${label}${n ? `<i>${n}</i>` : ''}</button>`;
     return `<div class="ez-tabs" role="tablist">${tabBtn('decisions', w('decisions'), asks.length)}${tabBtn('chats', w('chats'), 0)}${tabBtn('meets', w('meets'), 0)}</div>
       ${tab === 'meets' ? meetListHtml(meetings) : tab === 'decisions'
-        ? reportHtml(report?.thread, report?.entries || [], asks, finds, hunts)
+        ? reportHtml(report?.thread, report?.entries || [], asks, finds, hunts, gem)
         : `<button class="btn ez-new" onclick="Easy.newChat()">${w('newChat')}</button>
           ${open.map(rowHtml).join('') || `<p class="ez-empty">${w('noChats')}</p>`}
           ${done.length ? `<details class="ez-done"><summary>${w('finished')} ${done.length}</summary>${done.map(rowHtml).join('')}</details>` : ''}`}`;
@@ -203,16 +221,17 @@
     // Only chats named for it are read; opening every chat would be heavy.
     const huntRows = tab === 'decisions' ? threads.filter(x => x.status === 'active' && /^\s*[^[\s].*(?:찾기|발견)|^\s*[^[\s].*finds?\b/i.test(x.title)).slice(0, 3) : [];
     const hunts = await Promise.all(huntRows.map(x => api('/api/threads/' + x.id)));
+    const gem = tab === 'decisions' ? await api('/api/gemini').catch(() => null) : null;
     const finds = hunts.flatMap(findsIn).sort((a, b) => b.id - a.id);
     const el = $('#ez-list');
     if (mine !== seq || !el) return;
-    const sig = JSON.stringify([tab, report?.entries.map(e => [e.id, e.edited_at]), finds.map(e => [e.id, e.edited_at, e.completed_at]), new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
+    const sig = JSON.stringify([tab, gem, report?.entries.map(e => [e.id, e.edited_at]), finds.map(e => [e.id, e.edited_at, e.completed_at]), new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
       meetings.map(m => [m.id, m.title, m.state, m.messageCount, m.attendees.length])]);
     if (!force && sig === listSig) return;
     listSig = sig;
     const wasOpen = el.querySelector(':scope > .ez-done')?.open, findsOpen = el.querySelector('.ez-finds > .ez-done')?.open,
       openCards = [...el.querySelectorAll('.ez-find details[open]')].map(d => d.closest('.ez-find').dataset.find);
-    el.innerHTML = listHtml(threads, meetings, report, finds, hunts);
+    el.innerHTML = listHtml(threads, meetings, report, finds, hunts, gem);
     const put = (q, v) => { if (v !== undefined && !force && el.querySelector(q)) el.querySelector(q).open = v; };
     openCards.forEach(id => { const d = el.querySelector(`[data-find="${id}"] details`); if (d && !force) d.open = true; });
     put(':scope > .ez-done', wasOpen); put('.ez-finds > .ez-done', findsOpen);
@@ -517,7 +536,7 @@
       if (el) el.innerHTML = `<p class="ez-empty">${esc(errText(e))}</p>`; else toast(errText(e));
     }
   }
-  window.Easy = { seen,
+  window.Easy = { seen, gemini, geminiForm,
     wants, show, stop, send, key, typing, unfold, menu, status, decide, newChat, create, end: toEnd,
     meetMenu, meetPeople, meetDecisions, meetMinutes, meetWrite, meetSave, newMeet, createMeet,
     oldRoom() { store.set(localStorage, 'agentyr-easy-meet', '0'); render(); },

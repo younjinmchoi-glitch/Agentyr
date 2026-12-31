@@ -917,5 +917,6 @@ pre{background:#f5f5f5;border-radius:16px;padding:16px;overflow:auto;white-space
 .ez-find{border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 10px}.ez-find h3{font-size:17px;line-height:1.4;margin:0 0 4px}.ez-find p{margin:6px 0}.ez-find li{margin:4px 0}
 .ez-find summary{cursor:pointer;padding:8px 0;min-height:40px;font-weight:600}
 .ez-seen{display:flex;align-items:center;gap:10px;min-height:44px;border-top:1px solid var(--line);margin-top:4px;padding-top:4px;font-weight:600;cursor:pointer}.ez-seen input{width:22px;height:22px;min-height:0;margin:0;accent-color:#176b3a}
+.ez-gem-add{border:0;background:none;padding:8px 0;min-height:40px;font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .ez-find-by{border:0;background:none;padding:6px 0;min-height:36px;color:#6b6b6b;font:inherit;font-size:14px;cursor:pointer}
 .ez-old{border-top:1px solid var(--line)}
