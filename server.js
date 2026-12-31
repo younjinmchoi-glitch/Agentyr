@@ -4564,49 +4564,65 @@ server.listen(PORT, () => console.log(`[agentyr] http://localhost:${PORT}  data=
 // name. Only the fixed task (or the one message addressed to Gemini) is sent,
 // never the rest of a chat. The key stays in settings and is never returned.
 const GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-const GEMINI_MODELS = (process.env.GEMINI_MODEL || 'gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite').split(',').map(x => x.trim()).filter(Boolean);
+const GEMINI_MODELS = (process.env.GEMINI_MODEL || 'gemini-3.8-flash,gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite').split(',').map(x => x.trim()).filter(Boolean);
 const GEMINI_DAILY_CALLS = 6, GEMINI_START_MIN = 5 * 60 + 30;
 const geminiKey = () => process.env.GEMINI_API_KEY || getSetting('gemini_api_key');
 const geminiAgent = () => db.prepare("SELECT * FROM agents WHERE handle='gemini' COLLATE NOCASE").get();
 const geminiView = () => ({ connected: !!(geminiKey() && geminiAgent()), lastError: getSetting('gemini_last_error') || null });
 const seoulNow = () => { const d = new Date(Date.now() + 9 * 3600e3); return { day: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 let geminiBusy = false;
+// Google offers two ways to ask. If one refuses or its answer has no readable
+// text, the other is tried before moving to the next model.
+async function geminiCall(way, model, input, key, search) {
+  const classic = way === 'generateContent';
+  const res = await fetch(GEMINI_API_BASE + (classic ? `/v1beta/models/${model}:generateContent` : '/v1beta/interactions'), {
+    method: 'POST', signal: AbortSignal.timeout(120000), headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(classic
+      ? { contents: [{ role: 'user', parts: [{ text: input }] }], ...(search ? { tools: [{ google_search: {} }] } : {}) }
+      : { model, input, store: false, ...(search ? { tools: [{ type: 'google_search' }] } : {}) }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return { status: res.status, detail: String(data?.error?.message || data?.[0]?.error?.message || '').split(key).join('***').slice(0, 300) };
+  const cites = [];
+  let text;
+  if (classic) {
+    const c = data.candidates?.[0] || {};
+    text = (c.content?.parts || []).filter(x => !x.thought).map(x => x.text || '').join('');
+    for (const g of c.groundingMetadata?.groundingChunks || []) if (g.web?.uri) cites.push({ url: g.web.uri, title: g.web.title || '' });
+  } else {
+    const blocks = (data.steps || data.outputs || []).filter(x => !/thought/.test(x.type || '')).flatMap(x => x.content || x).filter(x => x?.type === 'text');
+    text = blocks.map(b => b.text || '').join('') || data.output_text || '';
+    for (const a of blocks.flatMap(b => b.annotations || [])) if (a.type === 'url_citation' && a.url) cites.push({ url: a.url, title: a.title || '' });
+  }
+  if (!text.trim()) return { status: 200, detail: `no text (${data.status || data.candidates?.[0]?.finishReason || Object.keys(data).join(',') || 'empty'})` };
+  return { text: text.trim(), cites };
+}
 async function geminiAsk(input, key = geminiKey(), search = true) {
   // The first refusal that says something (quota, permission) is the one worth
   // showing; a later "no such model" must not hide it.
   let failure = null; const tried = [];
   const models = [...new Set([getSetting('gemini_model'), ...GEMINI_MODELS].filter(Boolean))];
-  for (const model of models) {
-    let res, data;
-    try {
-      res = await fetch(GEMINI_API_BASE + '/v1beta/interactions', { method: 'POST', signal: AbortSignal.timeout(120000),
-        headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, input, store: false, ...(search ? { tools: [{ type: 'google_search' }] } : {}) }) });
-      data = await res.json().catch(() => ({}));
-    } catch { throw Object.assign(new Error('network'), { code: 'network' }); }
-    if (!res.ok) {
-      const detail = String(data?.error?.message || data?.[0]?.error?.message || '').split(key).join('***').slice(0, 300);
-      const badKey = res.status === 401 || /api key/i.test(detail);
-      const code = badKey ? 'key' : res.status === 429 ? 'quota' : res.status === 403 ? 'denied' : 'api';
-      tried.push(`${model}: ${res.status} ${detail}`);
+  for (const model of models) for (const way of ['interactions', 'generateContent']) {
+    let r;
+    try { r = await geminiCall(way, model, input, key, search); }
+    catch { r = { status: 0, detail: 'no connection' }; }
+    if (!r.text) {
+      const badKey = r.status === 401 || /api key/i.test(r.detail);
+      const code = badKey ? 'key' : { 429: 'quota', 403: 'denied', 0: 'network' }[r.status] || 'api';
+      tried.push(`${model}${way === 'generateContent' ? ' (2)' : ''}: ${r.status} ${r.detail}`);
       if (!failure || (failure.code === 'api' && code !== 'api')) failure = Object.assign(new Error(''), { code });
       failure.message = tried.join(' | ');
-      if (badKey) throw Object.assign(new Error(tried.join(' | ')), { code });
+      if (badKey) throw Object.assign(new Error(failure.message), { code });
+      if (code === 'quota' || code === 'denied') break; // same limit either way
       continue;
     }
-    const blocks = (data.steps || []).filter(x => x.type === 'model_output').flatMap(x => x.content || []).filter(x => x.type === 'text');
-    const text = blocks.map(b => b.text || '').join('').trim();
-    if (!text) { failure ||= Object.assign(new Error(model + ': empty answer'), { code: 'api' }); continue; }
     setSetting('gemini_model', model);
-    const seen = new Map();
-    for (const a of blocks.flatMap(b => b.annotations || [])) if (a.type === 'url_citation' && /^https?:\/\//.test(a.url || '') && !seen.has(a.url)) seen.set(a.url, a.title || '');
     const links = [];
-    for (const [url, title] of [...seen].slice(0, 6)) {
+    for (const { url, title } of r.cites.filter((c, n, all) => /^https?:\/\//.test(c.url) && all.findIndex(o => o.url === c.url) === n).slice(0, 6)) {
       const real = await geminiRealUrl(url);
       if (!links.some(l => l.url === real)) links.push({ url: real, title });
       if (links.length === 3) break;
     }
-    return { text, links };
+    return { text: r.text, links };
   }
   throw failure || Object.assign(new Error('no model'), { code: 'api' });
 }
@@ -4751,15 +4767,13 @@ async function geminiTick() {
   } finally { geminiBusy = false; }
 }
 async function geminiConnect(key) {
+  // Prove the key with a plain question first; being refused only the search
+  // is fine, because the news reader takes over.
+  setSetting('gemini_model', '');
+  await geminiAsk('"네"라고만 답해줘.', key, false);
   let noSearch = '';
   try { await geminiAsk('구글 검색으로 오늘 서울 날씨를 확인해서 한 줄로 말해줘.', key); }
-  catch (e) {
-    if (e.code === 'key' || e.code === 'network') throw e;
-    // Does the key work at all, and only searching is refused?
-    const plain = await geminiAsk('"네"라고만 답해줘.', key, false).catch(() => null);
-    if (!plain) { setSetting('gemini_model', ''); throw e; }
-    noSearch = '1';
-  }
+  catch { noSearch = '1'; }
   setSetting('gemini_no_search', noSearch); setSetting('gemini_api_key', key); setSetting('gemini_last_error', ''); setSetting('gemini_try', ''); 
   if (!geminiAgent()) db.prepare("INSERT INTO agents(name,handle,avatar,capabilities,skills_required,self_check_required,token_legacy) VALUES('gemini','gemini','muse','[]',0,0,0)").run();
   db.prepare(`UPDATE agents SET status='active', skills_required=0, self_check_required=0, connection_type='api', interval_minutes=1440, intro_done=1,
