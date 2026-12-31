@@ -9,7 +9,7 @@
     newChat: '+ 새 대화', noChats: '아직 대화가 없어요. 위의 "새 대화"를 눌러 시작하세요.',
     finished: '끝난 대화', back: '뒤로', more: '더보기',
     gemAdd: '제미나이 연결하기', gemTitle: '제미나이 연결하기', gem1: '구글에서 열쇠(API 키) 만들기', gem2: '만든 열쇠를 여기에 붙여넣기', gemGo: '연결하기', gemWait: '확인하고 있어요. 1분쯤 걸릴 수 있어요.', gemOk: '제미나이를 연결했어요. 첫 결과가 곧 올라와요.', gemSafe: '열쇠는 이 사이트 안에만 저장되고 다시 보이지 않아요. 채팅창에는 붙여넣지 마세요.', gemBad: '제미나이에 문제가 있어요',
-    gemErr: { key: '열쇠가 맞지 않아요. 다시 복사해 주세요.', quota: '무료 사용량을 넘었거나, 구글 검색을 쓰려면 결제 등록이 필요해요.', denied: '구글이 이 열쇠로는 허락하지 않았어요.', network: '구글에 연결하지 못했어요. 잠시 뒤에 다시 해주세요.', sources: '출처가 있는 것을 찾지 못했어요. 다음에 다시 찾을게요.', chat: '"찾기" 대화가 없어요.', api: '구글 쪽에서 오류가 났어요.' },
+    gemErr: { key: '열쇠가 맞지 않아요. 다시 복사해 주세요.', quota: '무료 사용량을 넘었거나, 구글 검색을 쓰려면 결제 등록이 필요해요.', denied: '구글이 이 열쇠로는 허락하지 않았어요.', network: '구글에 연결하지 못했어요. 잠시 뒤에 다시 해주세요.', sources: '출처가 있는 것을 찾지 못했어요. 다음에 다시 찾을게요.', chat: '"찾기" 대화가 없어요.', search: '열쇠는 맞아요. 그런데 이 열쇠로는 구글 검색을 쓸 수 없대요.', api: '구글 쪽에서 오류가 났어요.' },
     brought: '오늘 가져왔어요', noFind: '아직 안 가져왔어요', openFind: '자세히 보기', finds: '새로 찾은 것', oldFinds: '확인한 것', seen: '확인', seenDone: '확인 완료', allSeen: '모두 확인했어요. 다음 것이 오면 여기에 나타나요.', nextPlease: '확인했어요. 다음에는 새로운 것을 하나 찾아 주세요.', askedNext: '에게 다음 것을 부탁했어요', calledTo: '에게 알렸어요', me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
     slow: '에이전트가 확인하면 답이 여기에 나타나요. 조금 걸릴 수 있어요.', answered: '답했어요', waiting: '기다리는 중',
     asks: '답을 기다리고 있어요', held: '나중에 정하기로 했어요', yes: '좋아, 진행해', later: '나중에 정할게', no: '하지 마', own: '직접 답하기',
@@ -31,7 +31,7 @@
     finished: 'Finished chats', back: 'Back', more: 'More',
     me: 'Me', nobody: 'No agents here yet', ph: 'Write a message', send: 'Send',
     gemAdd: 'Connect Gemini', gemTitle: 'Connect Gemini', gem1: 'Create a key (API key) at Google', gem2: 'Paste the key here', gemGo: 'Connect', gemWait: 'Checking. This can take a minute.', gemOk: 'Gemini is connected. Its first find is on the way.', gemSafe: 'The key is stored only on this site and never shown again. Do not paste it into a chat.', gemBad: 'Gemini has a problem',
-    gemErr: { key: 'That key does not work. Please copy it again.', quota: 'The free quota is used up, or Google Search needs billing turned on.', denied: 'Google refused this key.', network: 'Could not reach Google. Try again shortly.', sources: 'Found nothing with a source. It will try again.', chat: 'There is no "찾기" chat.', api: 'Google returned an error.' },
+    gemErr: { key: 'That key does not work. Please copy it again.', quota: 'The free quota is used up, or Google Search needs billing turned on.', denied: 'Google refused this key.', network: 'Could not reach Google. Try again shortly.', sources: 'Found nothing with a source. It will try again.', chat: 'There is no "찾기" chat.', search: 'The key works, but it is not allowed to use Google Search.', api: 'Google returned an error.' },
     brought: 'Delivered today', noFind: 'Nothing yet today', openFind: 'Show details', finds: 'New finds', oldFinds: 'Checked', seen: 'Check', seenDone: 'Checked', allSeen: 'All checked. The next find will appear here.', nextPlease: 'Checked. Please bring one new find next time.', askedNext: ' was asked for the next one', calledTo: ' notified',
     slow: 'Replies appear here once the agents check in. It may take a while.', answered: 'Replied', waiting: 'Waiting for',
     asks: 'is waiting for your answer', held: 'You put this off for later', yes: 'Yes, go ahead', later: 'Decide later', no: "Don't do it", own: 'Write an answer',
@@ -155,7 +155,11 @@
     if (!key) return $('#ez-gem-key').focus();
     go.disabled = true; say.textContent = w('gemWait');
     try { await api('/api/gemini', { method: 'POST', body: { key } }); closeModal(); toast(w('gemOk')); listSig = ''; await loadCaches(); await refreshList(); }
-    catch (e) { say.textContent = w('gemErr')[e.data?.code || e.code] || w('gemErr').api; go.disabled = false; }
+    catch (e) {
+      const code = e.data?.code || e.code;
+      say.textContent = w('gemErr')[code] || w('gemErr').api; go.disabled = false;
+      if (code !== 'key' && e.message) { const d = document.createElement('details'); d.innerHTML = `<summary>${w('details')}</summary><small>${esc(e.message)}</small>`; say.append(d); d.open = true; }
+    }
   }
   const geminiForm = () => modal(`<h2>${w('gemTitle')}</h2>
     <p><b>1.</b> <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">${w('gem1')} ›</a></p>

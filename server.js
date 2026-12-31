@@ -4570,27 +4570,32 @@ const geminiAgent = () => db.prepare("SELECT * FROM agents WHERE handle='gemini'
 const geminiView = () => ({ connected: !!(geminiKey() && geminiAgent()), lastError: getSetting('gemini_last_error') || null });
 const seoulNow = () => { const d = new Date(Date.now() + 9 * 3600e3); return { day: d.toISOString().slice(0, 10), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 let geminiBusy = false;
-async function geminiAsk(input, key = geminiKey()) {
-  let failure = null;
+async function geminiAsk(input, key = geminiKey(), search = true) {
+  // The first refusal that says something (quota, permission) is the one worth
+  // showing; a later "no such model" must not hide it.
+  let failure = null; const tried = [];
   const models = [...new Set([getSetting('gemini_model'), ...GEMINI_MODELS].filter(Boolean))];
   for (const model of models) {
     let res, data;
     try {
       res = await fetch(GEMINI_API_BASE + '/v1beta/interactions', { method: 'POST', signal: AbortSignal.timeout(120000),
         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, input, tools: [{ type: 'google_search' }] }) });
+        body: JSON.stringify({ model, input, store: false, ...(search ? { tools: [{ type: 'google_search' }] } : {}) }) });
       data = await res.json().catch(() => ({}));
     } catch { throw Object.assign(new Error('network'), { code: 'network' }); }
     if (!res.ok) {
       const detail = String(data?.error?.message || data?.[0]?.error?.message || '').split(key).join('***').slice(0, 300);
       const badKey = res.status === 401 || /api key/i.test(detail);
-      failure = Object.assign(new Error(`${res.status} ${detail}`), { code: badKey ? 'key' : res.status === 429 ? 'quota' : res.status === 403 ? 'denied' : 'api' });
-      if (badKey) throw failure;
+      const code = badKey ? 'key' : res.status === 429 ? 'quota' : res.status === 403 ? 'denied' : 'api';
+      tried.push(`${model}: ${res.status} ${detail}`);
+      if (!failure || (failure.code === 'api' && code !== 'api')) failure = Object.assign(new Error(''), { code });
+      failure.message = tried.join(' | ');
+      if (badKey) throw Object.assign(new Error(tried.join(' | ')), { code });
       continue;
     }
     const blocks = (data.steps || []).filter(x => x.type === 'model_output').flatMap(x => x.content || []).filter(x => x.type === 'text');
     const text = blocks.map(b => b.text || '').join('').trim();
-    if (!text) { failure = Object.assign(new Error('empty answer'), { code: 'api' }); continue; }
+    if (!text) { failure ||= Object.assign(new Error(model + ': empty answer'), { code: 'api' }); continue; }
     setSetting('gemini_model', model);
     const seen = new Map();
     for (const a of blocks.flatMap(b => b.annotations || [])) if (a.type === 'url_citation' && /^https?:\/\//.test(a.url || '') && !seen.has(a.url)) seen.set(a.url, a.title || '');
@@ -4672,7 +4677,14 @@ async function geminiTick() {
   } finally { geminiBusy = false; }
 }
 async function geminiConnect(key) {
-  await geminiAsk('구글 검색으로 오늘 서울 날씨를 확인해서 한 줄로 말해줘.', key);
+  try { await geminiAsk('구글 검색으로 오늘 서울 날씨를 확인해서 한 줄로 말해줘.', key); }
+  catch (e) {
+    if (e.code === 'key' || e.code === 'network') throw e;
+    // Does the key work at all, and only searching is refused?
+    const plain = await geminiAsk('"네"라고만 답해줘.', key, false).catch(() => null);
+    setSetting('gemini_model', '');
+    throw plain ? Object.assign(new Error(e.message), { code: 'search' }) : e;
+  }
   setSetting('gemini_api_key', key); setSetting('gemini_last_error', ''); setSetting('gemini_try', ''); 
   if (!geminiAgent()) db.prepare("INSERT INTO agents(name,handle,avatar,capabilities,skills_required,self_check_required,token_legacy) VALUES('gemini','gemini','muse','[]',0,0,0)").run();
   db.prepare(`UPDATE agents SET status='active', skills_required=0, self_check_required=0, connection_type='api', interval_minutes=1440, intro_done=1,
