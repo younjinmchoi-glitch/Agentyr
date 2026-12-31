@@ -8,7 +8,7 @@
     chats: '대화', decisions: '내 리포트', toDecide: '지금 결정할 것', noReport: '아직 리포트가 없어요. 도착하면 여기에 나타나요.', oldReports: '지난 리포트', replyReport: '리포트에 답하기', all: '전체 메뉴', easy: '쉬운 화면',
     newChat: '+ 새 대화', noChats: '아직 대화가 없어요. 위의 "새 대화"를 눌러 시작하세요.',
     finished: '끝난 대화', back: '뒤로', more: '더보기',
-    calledTo: '에게 알렸어요', me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
+    brought: '오늘 가져왔어요', noFind: '아직 안 가져왔어요', openFind: '자세히 보기', finds: '새로 찾은 것', oldFinds: '지난 발견', calledTo: '에게 알렸어요', me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
     slow: '에이전트가 확인하면 답이 여기에 나타나요. 조금 걸릴 수 있어요.', answered: '답했어요', waiting: '기다리는 중',
     asks: '답을 기다리고 있어요', held: '나중에 정하기로 했어요', yes: '좋아, 진행해', later: '나중에 정할게', no: '하지 마', own: '직접 답하기',
     yesQ: '이대로 진행하라고 할까요?', noQ: '이 일은 하지 말라고 할까요?',
@@ -28,7 +28,7 @@
     newChat: '+ New chat', noChats: 'No chats yet. Press "New chat" above to start.',
     finished: 'Finished chats', back: 'Back', more: 'More',
     me: 'Me', nobody: 'No agents here yet', ph: 'Write a message', send: 'Send',
-    calledTo: ' notified',
+    brought: 'Delivered today', noFind: 'Nothing yet today', openFind: 'Show details', finds: 'New finds', oldFinds: 'Earlier finds', calledTo: ' notified',
     slow: 'Replies appear here once the agents check in. It may take a while.', answered: 'Replied', waiting: 'Waiting for',
     asks: 'is waiting for your answer', held: 'You put this off for later', yes: 'Yes, go ahead', later: 'Decide later', no: "Don't do it", own: 'Write an answer',
     yesQ: 'Tell them to go ahead with this?', noQ: 'Tell them not to do this?',
@@ -117,7 +117,43 @@
   }
   const TAG = /^\s*\[(?:리포트|report)\]\s*/i;
   const isReport = (x) => TAG.test(x.title);
-  function reportHtml(thread, entries, asks) {
+  // Everyone taking part in a "find things" chat brings one thing a day. A
+  // post marked "[발견] name" is the find; without a mark, the agent's latest
+  // post with a link that day stands in, so nobody has to dig through a chat.
+  const FIND = /^\s*\[(?:발견|find)\]\s*/i;
+  const marked = (e) => FIND.test(e.body || e.summary || '');
+  function findsIn({ thread, entries }) {
+    const team = new Set(people(thread).map(a => a.id)), picked = new Map();
+    for (const e of entries) {
+      if (!e.author_agent_id || !(marked(e) || (team.has(e.author_agent_id) && /https?:\/\//.test(e.body || '')))) continue;
+      const k = marked(e) ? 'm' + e.id : e.author_agent_id + dayKey(e.created_at);
+      picked.set(k, { ...e, thread_id: thread.id });
+    }
+    const list = [...picked.values()];
+    return list.filter(e => marked(e) || !list.some(o => marked(o) && o.author_agent_id === e.author_agent_id && dayKey(o.created_at) === dayKey(e.created_at)));
+  }
+  function watchHtml(hunts, finds) {
+    const today = new Date().toDateString(), team = new Map();
+    hunts.forEach(h => people(h.thread).forEach(a => team.set(a.id, a)));
+    const came = new Set(finds.filter(e => dayKey(e.created_at) === today).map(e => e.author_agent_id));
+    const all = [...team.values()], part = (cls, label, list) => list.length ? `<p class="${cls}"><b>${label}</b> ${list.map(a => esc(a.name)).join(', ')}</p>` : '';
+    return all.length ? `<section class="ez-watch">${part('yes', w('brought'), all.filter(a => came.has(a.id)))}${part('no', w('noFind'), all.filter(a => !came.has(a.id)))}</section>` : '';
+  }
+  function findsHtml(finds) {
+    if (!finds.length) return '';
+    const day = dayKey(finds[0].created_at), fresh = finds.filter(e => dayKey(e.created_at) === day);
+    const card = (e) => {
+      const lines = String(e.body || e.summary).trim().split('\n'), own = marked(e);
+      const title = plainLine(own ? lines[0].replace(FIND, '') : e.summary || lines[0]) || e.author;
+      const text = own || !e.summary ? lines.slice(1).join('\n').trim() : lines.join('\n');
+      return `<article class="ez-find" data-find="${e.id}"><h3>${esc(title)}</h3>${text.length > 500 ? `<details><summary>${w('openFind')}</summary>${mdHtml(text)}</details>` : mdHtml(text)}
+        <button class="ez-find-by" onclick="go('thread','${e.thread_id}/${e.id}')">${esc(e.author)} · ${when(e.created_at)} ›</button></article>`;
+    };
+    const old = finds.filter(e => !fresh.includes(e)).slice(0, 30);
+    return `<section class="ez-finds"><h2>${w('finds')} <small>${dayLabel(finds[0].created_at)}</small></h2>${fresh.map(card).join('')}
+      ${old.length ? `<details class="ez-done"><summary>${w('oldFinds')} ${old.length}</summary>${old.map(card).join('')}</details>` : ''}</section>`;
+  }
+  function reportHtml(thread, entries, asks, finds, hunts) {
     const reports = entries.filter(e => TAG.test(e.body || e.summary || '')).reverse();
     const one = (e) => {
       const lines = String(e.body || e.summary).trim().split('\n');
@@ -125,6 +161,7 @@
     };
     const top = reports[0] && one(reports[0]);
     return `${asks.length ? `<section class="ez-now"><h2>${w('toDecide')}</h2>${asks.map(x => `<article class="ez-ask-card"><button class="ez-ask-title" onclick="go('thread',${x.id})">${esc(x.title)} ›</button>${askHtml(x)}</article>`).join('')}</section>` : ''}
+      ${watchHtml(hunts, finds)}${findsHtml(finds)}
       ${top ? `<article class="ez-report"><header><h1>${esc(top.title)}</h1><small>${esc(reports[0].author_agent_id ? reports[0].author : w('me'))} · ${dayLabel(reports[0].created_at)} ${clock(reports[0].created_at)}</small></header>
         ${mdHtml(top.body)}
         <button class="btn" onclick="go('thread',${thread.id})">${w('replyReport')}</button></article>`
@@ -132,14 +169,14 @@
       ${reports.length > 1 ? `<details class="ez-done"><summary>${w('oldReports')} ${reports.length - 1}</summary>${reports.slice(1, 15).map(e => { const o = one(e);
         return `<details class="ez-old"><summary>${esc(o.title)}</summary><div class="ez-report">${mdHtml(o.body)}</div></details>`; }).join('')}</details>` : ''}`;
   }
-  function listHtml(threads, meetings, report) {
+  function listHtml(threads, meetings, report, finds, hunts) {
     const live = threads.filter(x => x.status !== 'archived' && !isReport(x));
     const asks = decisionQueueOrder(live.filter(x => x.decision_pending));
     const open = live.filter(x => x.status === 'active'), done = live.filter(x => x.status === 'done');
     const tabBtn = (k, label, n) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" onclick="Easy.tab('${k}')">${label}${n ? `<i>${n}</i>` : ''}</button>`;
     return `<div class="ez-tabs" role="tablist">${tabBtn('decisions', w('decisions'), asks.length)}${tabBtn('chats', w('chats'), 0)}${tabBtn('meets', w('meets'), 0)}</div>
       ${tab === 'meets' ? meetListHtml(meetings) : tab === 'decisions'
-        ? reportHtml(report?.thread, report?.entries || [], asks)
+        ? reportHtml(report?.thread, report?.entries || [], asks, finds, hunts)
         : `<button class="btn ez-new" onclick="Easy.newChat()">${w('newChat')}</button>
           ${open.map(rowHtml).join('') || `<p class="ez-empty">${w('noChats')}</p>`}
           ${done.length ? `<details class="ez-done"><summary>${w('finished')} ${done.length}</summary>${done.map(rowHtml).join('')}</details>` : ''}`}`;
@@ -149,15 +186,22 @@
     const [{ threads }, { meetings }] = await Promise.all([api('/api/threads'), tab === 'meets' ? api('/api/meetings') : { meetings: [] }]);
     const book = tab === 'decisions' && threads.find(x => isReport(x) && x.status === 'active');
     const report = book ? await api('/api/threads/' + book.id) : null;
+    // Only chats named for it are read; opening every chat would be heavy.
+    const huntRows = tab === 'decisions' ? threads.filter(x => x.status === 'active' && /기회|발견|영감|finds?\b/i.test(x.title) && !isReport(x)).slice(0, 3) : [];
+    const hunts = await Promise.all(huntRows.map(x => api('/api/threads/' + x.id)));
+    const finds = hunts.flatMap(findsIn).sort((a, b) => b.id - a.id);
     const el = $('#ez-list');
     if (mine !== seq || !el) return;
-    const sig = JSON.stringify([tab, report?.entries.map(e => [e.id, e.edited_at]), new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
+    const sig = JSON.stringify([tab, report?.entries.map(e => [e.id, e.edited_at]), finds.map(e => [e.id, e.edited_at]), new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
       meetings.map(m => [m.id, m.title, m.state, m.messageCount, m.attendees.length])]);
     if (!force && sig === listSig) return;
     listSig = sig;
-    const wasOpen = el.querySelector(':scope > .ez-done')?.open;
-    el.innerHTML = listHtml(threads, meetings, report);
-    if (wasOpen !== undefined && !force && el.querySelector('.ez-done')) el.querySelector('.ez-done').open = wasOpen;
+    const wasOpen = el.querySelector(':scope > .ez-done')?.open, findsOpen = el.querySelector('.ez-finds > .ez-done')?.open,
+      openCards = [...el.querySelectorAll('.ez-find details[open]')].map(d => d.closest('.ez-find').dataset.find);
+    el.innerHTML = listHtml(threads, meetings, report, finds, hunts);
+    const put = (q, v) => { if (v !== undefined && !force && el.querySelector(q)) el.querySelector(q).open = v; };
+    openCards.forEach(id => { const d = el.querySelector(`[data-find="${id}"] details`); if (d && !force) d.open = true; });
+    put(':scope > .ez-done', wasOpen); put('.ez-finds > .ez-done', findsOpen);
   }
   async function showList() {
     chatId = null; room = null;
