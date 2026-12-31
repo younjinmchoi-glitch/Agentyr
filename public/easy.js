@@ -8,7 +8,7 @@
     chats: '대화', decisions: '내 리포트', toDecide: '지금 결정할 것', noReport: '아직 리포트가 없어요. 도착하면 여기에 나타나요.', oldReports: '지난 리포트', replyReport: '리포트에 답하기', all: '전체 메뉴', easy: '쉬운 화면',
     newChat: '+ 새 대화', noChats: '아직 대화가 없어요. 위의 "새 대화"를 눌러 시작하세요.',
     finished: '끝난 대화', back: '뒤로', more: '더보기',
-    brought: '오늘 가져왔어요', noFind: '아직 안 가져왔어요', openFind: '자세히 보기', finds: '새로 찾은 것', oldFinds: '지난 발견', calledTo: '에게 알렸어요', me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
+    brought: '오늘 가져왔어요', noFind: '아직 안 가져왔어요', openFind: '자세히 보기', finds: '새로 찾은 것', oldFinds: '확인한 것', seen: '확인', seenDone: '확인 완료', allSeen: '모두 확인했어요. 다음 것이 오면 여기에 나타나요.', nextPlease: '확인했어요. 다음에는 새로운 것을 하나 찾아 주세요.', askedNext: '에게 다음 것을 부탁했어요', calledTo: '에게 알렸어요', me: '나', nobody: '아직 참여한 에이전트가 없어요', ph: '메시지를 쓰세요', send: '보내기',
     slow: '에이전트가 확인하면 답이 여기에 나타나요. 조금 걸릴 수 있어요.', answered: '답했어요', waiting: '기다리는 중',
     asks: '답을 기다리고 있어요', held: '나중에 정하기로 했어요', yes: '좋아, 진행해', later: '나중에 정할게', no: '하지 마', own: '직접 답하기',
     yesQ: '이대로 진행하라고 할까요?', noQ: '이 일은 하지 말라고 할까요?',
@@ -28,7 +28,7 @@
     newChat: '+ New chat', noChats: 'No chats yet. Press "New chat" above to start.',
     finished: 'Finished chats', back: 'Back', more: 'More',
     me: 'Me', nobody: 'No agents here yet', ph: 'Write a message', send: 'Send',
-    brought: 'Delivered today', noFind: 'Nothing yet today', openFind: 'Show details', finds: 'New finds', oldFinds: 'Earlier finds', calledTo: ' notified',
+    brought: 'Delivered today', noFind: 'Nothing yet today', openFind: 'Show details', finds: 'New finds', oldFinds: 'Checked', seen: 'Check', seenDone: 'Checked', allSeen: 'All checked. The next find will appear here.', nextPlease: 'Checked. Please bring one new find next time.', askedNext: ' was asked for the next one', calledTo: ' notified',
     slow: 'Replies appear here once the agents check in. It may take a while.', answered: 'Replied', waiting: 'Waiting for',
     asks: 'is waiting for your answer', held: 'You put this off for later', yes: 'Yes, go ahead', later: 'Decide later', no: "Don't do it", own: 'Write an answer',
     yesQ: 'Tell them to go ahead with this?', noQ: 'Tell them not to do this?',
@@ -132,6 +132,20 @@
     const list = [...picked.values()];
     return list.filter(e => marked(e) || !list.some(o => marked(o) && o.author_agent_id === e.author_agent_id && dayKey(o.created_at) === dayKey(e.created_at)));
   }
+  // Checking a find files it away and asks its author for the next one; the
+  // request goes out once even if the box is toggled again.
+  async function seen(tid, eid, box) {
+    box.disabled = true;
+    try {
+      const { entries } = await api('/api/threads/' + tid);
+      const e = entries.find(x => x.id === eid), asked = entries.some(x => x.reply_to_entry_id === eid && !x.author_agent_id);
+      await api(`/api/threads/${tid}/entries/${eid}/complete`, { method: 'POST',
+        body: box.checked ? { completed: true, ...(asked ? {} : { comment: w('nextPlease') }) } : { completed: false } });
+      if (box.checked) toast(asked ? w('seenDone') : (e?.author || '') + w('askedNext'));
+      listSig = ''; await refreshList();
+    } catch (err) { box.checked = !box.checked; toast(errText(err)); }
+    finally { box.disabled = false; }
+  }
   function watchHtml(hunts, finds) {
     const today = new Date().toDateString(), team = new Map();
     hunts.forEach(h => people(h.thread).forEach(a => team.set(a.id, a)));
@@ -141,16 +155,16 @@
   }
   function findsHtml(finds) {
     if (!finds.length) return '';
-    const day = dayKey(finds[0].created_at), fresh = finds.filter(e => dayKey(e.created_at) === day);
+    const fresh = finds.filter(e => !e.completed_at).slice(0, 20), old = finds.filter(e => e.completed_at).slice(0, 30);
     const card = (e) => {
       const lines = String(e.body || e.summary).trim().split('\n'), own = marked(e);
       const title = plainLine(own ? lines[0].replace(FIND, '') : e.summary || lines[0]) || e.author;
       const text = own || !e.summary ? lines.slice(1).join('\n').trim() : lines.join('\n');
       return `<article class="ez-find" data-find="${e.id}"><h3>${esc(title)}</h3>${text.length > 500 ? `<details><summary>${w('openFind')}</summary>${mdHtml(text)}</details>` : mdHtml(text)}
-        <button class="ez-find-by" onclick="go('thread','${e.thread_id}/${e.id}')">${esc(e.author)} · ${when(e.created_at)} ›</button></article>`;
+        <button class="ez-find-by" onclick="go('thread','${e.thread_id}/${e.id}')">${esc(e.author)} · ${when(e.created_at)} ›</button>
+        <label class="ez-seen"><input type="checkbox" ${e.completed_at ? 'checked' : ''} onchange="Easy.seen(${e.thread_id},${e.id},this)"> ${w(e.completed_at ? 'seenDone' : 'seen')}</label></article>`;
     };
-    const old = finds.filter(e => !fresh.includes(e)).slice(0, 30);
-    return `<section class="ez-finds"><h2>${w('finds')} <small>${dayLabel(finds[0].created_at)}</small></h2>${fresh.map(card).join('')}
+    return `<section class="ez-finds"><h2>${w('finds')} ${fresh.length || ''}</h2>${fresh.map(card).join('') || `<p class="ez-empty">${w('allSeen')}</p>`}
       ${old.length ? `<details class="ez-done"><summary>${w('oldFinds')} ${old.length}</summary>${old.map(card).join('')}</details>` : ''}</section>`;
   }
   function reportHtml(thread, entries, asks, finds, hunts) {
@@ -192,7 +206,7 @@
     const finds = hunts.flatMap(findsIn).sort((a, b) => b.id - a.id);
     const el = $('#ez-list');
     if (mine !== seq || !el) return;
-    const sig = JSON.stringify([tab, report?.entries.map(e => [e.id, e.edited_at]), finds.map(e => [e.id, e.edited_at]), new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
+    const sig = JSON.stringify([tab, report?.entries.map(e => [e.id, e.edited_at]), finds.map(e => [e.id, e.edited_at, e.completed_at]), new Date().toDateString(), threads.map(x => [x.id, x.title, x.status, x.last_entry_id, x.updated_at, x.decision_pending, x.decision_held]),
       meetings.map(m => [m.id, m.title, m.state, m.messageCount, m.attendees.length])]);
     if (!force && sig === listSig) return;
     listSig = sig;
@@ -503,7 +517,7 @@
       if (el) el.innerHTML = `<p class="ez-empty">${esc(errText(e))}</p>`; else toast(errText(e));
     }
   }
-  window.Easy = {
+  window.Easy = { seen,
     wants, show, stop, send, key, typing, unfold, menu, status, decide, newChat, create, end: toEnd,
     meetMenu, meetPeople, meetDecisions, meetMinutes, meetWrite, meetSave, newMeet, createMeet,
     oldRoom() { store.set(localStorage, 'agentyr-easy-meet', '0'); render(); },
